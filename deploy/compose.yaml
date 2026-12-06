@@ -10,7 +10,7 @@ services:
     read_only: true
     user: "10001:10001"
     volumes:
-      - /data/cliproxy01/state:/state
+      - ${CLIPROXY_HOST_DIR:?host data directory required}/state:/state
     tmpfs:
       - /tmp:size=128m,mode=1777
     cap_drop: [ALL]
@@ -40,10 +40,10 @@ services:
     ports:
       - "127.0.0.1:18317:8443"
     volumes:
-      - /data/cliproxy01/nginx.conf:/etc/nginx/nginx.conf:ro
-      - /data/cliproxy01/tls:/etc/cliproxy-tls:ro
-      - /data/cliproxy01/ops:/var/lib/cliproxy-ops:ro
-      - /data/cliproxy01/backups:/var/lib/cliproxy-backups:ro
+      - ${CLIPROXY_HOST_DIR:?host data directory required}/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${CLIPROXY_HOST_DIR:?host data directory required}/tls:/etc/cliproxy-tls:ro
+      - ${CLIPROXY_HOST_DIR:?host data directory required}/ops:/var/lib/cliproxy-ops:ro
+      - ${CLIPROXY_HOST_DIR:?host data directory required}/backups:/var/lib/cliproxy-backups:ro
     tmpfs:
       - /tmp:size=64m,mode=1777
     cap_drop: [ALL]

@@ -5,11 +5,12 @@ panel. The panel is still bundled into the CLIProxy backend image; Coolify
 builds the single-file UI from this repository and overlays it onto a pinned,
 private backend image.
 
-Coolify must provide `CLIPROXY_IMAGE_REF` as a private application variable
-available at build time. Keep the full registry reference and digest in
-Coolify, never in this public repository. The Compose file reuses the existing
+Coolify must provide `CLIPROXY_IMAGE_REF` (the pinned backend image) and
+`CLIPROXY_HOST_DIR` (the host directory holding the state, TLS, operations and
+backup mounts) as private application variables available at build time. Keep
+their values in Coolify, never in this public repository. The Compose file reuses the existing
 private state, TLS, operations and backup mounts, so only one of the legacy
-`cliproxy01-private` service and this application may run at a time.
+legacy private service and this application may run at a time.
 
 The application should use repository `vllnt/Cli-Proxy-API-Management-Center`,
 branch `main`, build pack Docker Compose, base directory `/`, and compose path
