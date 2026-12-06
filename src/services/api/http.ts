@@ -36,15 +36,41 @@ export class HttpError extends Error {
   code?: string;
   status?: number;
   data?: unknown;
+  /** Parsed `Retry-After` header of the failed response, in milliseconds. */
+  retryAfterMs?: number;
 
-  constructor(message: string, code?: string, status?: number, data?: unknown) {
+  constructor(
+    message: string,
+    code?: string,
+    status?: number,
+    data?: unknown,
+    retryAfterMs?: number
+  ) {
     super(message);
     this.name = 'HttpError';
     this.code = code;
     this.status = status;
     this.data = data;
+    this.retryAfterMs = retryAfterMs;
   }
 }
+
+/**
+ * Read a `Retry-After` header: delta-seconds or an HTTP date. Returns milliseconds from
+ * `now`, or undefined when the header is absent or unusable.
+ */
+export const parseRetryAfterMs = (
+  value: string | null | undefined,
+  now: number = Date.now()
+): number | undefined => {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (/^\d+(\.\d+)?$/.test(text)) return Math.round(Number(text) * 1000);
+  // An HTTP date always spells out the day and month; engines read other text as odd dates.
+  if (!/[a-z]/i.test(text)) return undefined;
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - now);
+};
 
 const HTTP_ERROR_CODES = ['ERR_BAD_REQUEST', 'ERR_BAD_RESPONSE'];
 
@@ -148,7 +174,8 @@ export async function httpRequest<T = unknown>(
         `Request failed with status code ${response.status}`,
         HTTP_ERROR_CODES[Math.floor(response.status / 100) - 4],
         response.status,
-        body
+        body,
+        parseRetryAfterMs(response.headers.get('Retry-After'))
       );
     }
     return {

@@ -1,0 +1,962 @@
+/*
+ * Per-key usage section. Colors come from the theme tokens; only the chart series colors are
+ * defined here: the validated 8-slot categorical palette for light and dark surfaces, in a
+ * fixed order. Series colors follow the key, never its rank.
+ */
+
+.section {
+  --usage-s1: #2a78d6;
+  --usage-s2: #eb6834;
+  --usage-s3: #1baf7a;
+  --usage-s4: #eda100;
+  --usage-s5: #e87ba4;
+  --usage-s6: #008300;
+  --usage-s7: #6250d6;
+  --usage-s8: #e34948;
+  --usage-other: #8e8a84;
+  --usage-surface: var(--bg-primary);
+
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-md;
+  min-width: 0;
+
+  :global([data-theme='dark']) & {
+    --usage-s1: #3987e5;
+    --usage-s2: #d95926;
+    --usage-s3: #199e70;
+    --usage-s4: #c98500;
+    --usage-s5: #d55181;
+    --usage-s6: #0ca30c;
+    --usage-s7: #9085e9;
+    --usage-s8: #e66767;
+    --usage-other: #6f6a63;
+  }
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- Header ---------- */
+
+.sectionHead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: $font-mono;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+
+  &::before {
+    content: '▍';
+    color: var(--viz-success);
+    font-size: 12px;
+  }
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-sm $spacing-md;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: clamp(22px, 2.6vw, 30px);
+  line-height: 1.18;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  text-wrap: balance;
+}
+
+.sectionDescription {
+  margin: 0;
+  max-width: 68ch;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.refreshBox {
+  display: flex;
+  align-items: center;
+  gap: $spacing-sm;
+}
+
+.updated {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Buttons ---------- */
+
+.ghostButton,
+.linkButton,
+.segment,
+.filterButton {
+  font: inherit;
+  cursor: pointer;
+}
+
+.ghostButton {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-primary);
+  border-radius: $radius-md;
+  transition:
+    background-color $transition-fast,
+    color $transition-fast,
+    border-color $transition-fast;
+
+  &:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+.linkButton {
+  padding: 4px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  align-self: flex-start;
+
+  &:hover {
+    color: var(--text-primary);
+  }
+}
+
+.ghostButton:focus-visible,
+.linkButton:focus-visible,
+.segment:focus-visible,
+.filterButton:focus-visible,
+.keyButton:focus-visible,
+.chartSvg:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+
+/* ---------- Filters ---------- */
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: $spacing-sm $spacing-md;
+  padding: $spacing-md;
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
+}
+
+.filterField {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.filterLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.filterButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 112px;
+  max-width: 180px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: $radius-md;
+}
+
+.filterButtonActive {
+  border-color: var(--text-secondary);
+}
+
+.filterButtonText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border-primary);
+  border-radius: $radius-md;
+  background: var(--bg-secondary);
+}
+
+.segment {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+
+  &:hover {
+    color: var(--text-primary);
+  }
+}
+
+.segmentActive {
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  box-shadow: inset 0 0 0 1px var(--border-hover);
+}
+
+.dateRow {
+  display: flex;
+  gap: $spacing-sm;
+}
+
+.dateField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+
+  input {
+    padding: 4px 8px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-primary);
+    border-radius: $radius-md;
+    color-scheme: light dark;
+  }
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-sm;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: $spacing-sm;
+  border-radius: 12px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  box-shadow: $shadow-lg;
+}
+
+.popoverRight {
+  left: auto;
+  right: 0;
+  width: 280px;
+}
+
+.popoverSearch {
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: $radius-md;
+}
+
+.popoverEmpty,
+.popoverHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.optionList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.option {
+  padding: 5px 4px;
+  font-size: 12px;
+}
+
+.thresholds {
+  position: relative;
+}
+
+.thresholdRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-sm;
+  font-size: 12px;
+  color: var(--text-secondary);
+
+  input {
+    width: 76px;
+    padding: 4px 6px;
+    font: inherit;
+    text-align: right;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-primary);
+    border-radius: $radius-md;
+  }
+}
+
+/* ---------- Notices and states ---------- */
+
+.notice {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--amber-text, var(--text-secondary));
+  background: var(--amber-10, var(--bg-tertiary));
+  border: 1px solid var(--amber-30, var(--border-color));
+  border-radius: $radius-md;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-md;
+  transition: opacity $transition-fast;
+}
+
+/* The previous render stays in place, dimmed, while new data loads. */
+.contentBusy {
+  opacity: 0.6;
+}
+
+.skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-md;
+}
+
+.emptyNote {
+  margin: 0;
+  padding: $spacing-md 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+/* ---------- KPI ---------- */
+
+.kpiRow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: $spacing-md;
+
+  @media (max-width: 760px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.kpiCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: $spacing-lg;
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
+}
+
+.kpiLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.kpiValue {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: $font-mono;
+  font-size: 28px;
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpiUnit {
+  font-family: $font-family;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-tertiary);
+}
+
+.kpiCostRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kpiCost {
+  font-family: $font-mono;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.estimateBadge {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: $radius-full;
+}
+
+.kpiHint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.kpiWarn {
+  font-size: 12px;
+  color: var(--amber-text, var(--text-secondary));
+}
+
+.estimateNote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+/* ---------- Panels ---------- */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-md;
+  min-width: 0;
+  padding: clamp($spacing-md, 2.4vw, 28px);
+  border-radius: 16px;
+  border: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
+}
+
+.panelHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $spacing-sm $spacing-md;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.panelDescription {
+  margin: 4px 0 0;
+  max-width: 60ch;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.panelActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $spacing-sm;
+}
+
+/* ---------- Leaderboard ---------- */
+
+.tableScroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 13px;
+
+  th,
+  td {
+    padding: 10px 8px;
+    text-align: left;
+    vertical-align: middle;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  thead th {
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--text-tertiary);
+  }
+
+  tbody tr:last-child th,
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+}
+
+.num {
+  text-align: right !important;
+  font-family: $font-mono;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.keyCell {
+  font-weight: 600;
+}
+
+.keyButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 2px 4px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    background: var(--bg-hover);
+  }
+}
+
+.keyName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobileTrend {
+  display: none;
+}
+
+.swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.rowOpen {
+  background: var(--bg-quinary, var(--bg-hover));
+}
+
+.rowFlagged .keyName {
+  color: var(--text-primary);
+}
+
+.shareCell {
+  min-width: 130px;
+  white-space: nowrap;
+}
+
+.shareBar {
+  display: inline-block;
+  width: 72px;
+  height: 6px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-radius: $radius-full;
+  background: var(--bg-tertiary);
+  overflow: hidden;
+
+  i {
+    display: block;
+    height: 100%;
+    border-radius: $radius-full;
+    background: var(--text-secondary);
+  }
+}
+
+.shareText {
+  font-family: $font-mono;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+/* Direction is carried by the glyph and the words; color only supports it. */
+.trend_up {
+  color: var(--amber-text, var(--text-primary));
+}
+
+.trend_down,
+.trend_flat,
+.trend_new {
+  color: var(--text-secondary);
+}
+
+.flagGroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.flagOver {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--viz-failure);
+  border-radius: $radius-full;
+}
+
+.flagChip {
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  border: 1px solid var(--viz-failure);
+  border-radius: $radius-full;
+  font-variant-numeric: tabular-nums;
+}
+
+.flagOk {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+/* ---------- Chart ---------- */
+
+.chartFrame {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.chartSvg {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  touch-action: pan-y;
+}
+
+.gridLine {
+  stroke: var(--border-color);
+  stroke-width: 1;
+}
+
+.axisText {
+  fill: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A thin surface-colored edge keeps stacked fills apart without relying on color alone. */
+.layer {
+  stroke: var(--usage-surface);
+  stroke-linejoin: round;
+}
+
+.crosshair {
+  stroke: var(--text-secondary);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
+.tooltip {
+  position: absolute;
+  top: 8px;
+  z-index: 5;
+  min-width: 160px;
+  max-width: 260px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  box-shadow: $shadow-md;
+  pointer-events: none;
+}
+
+.tooltipTime {
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tooltipList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  strong {
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* A short line, not a box: the tooltip keys series like a legend for a line chart. */
+.tooltipKey {
+  flex: none;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.tooltipTotal {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-color);
+
+  strong {
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px $spacing-md;
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.legendSwatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.legendName {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.legendValue {
+  font-family: $font-mono;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* ---------- Drill-down ---------- */
+
+.breakdownGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: $spacing-lg;
+
+  @media (max-width: 760px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.breakdown {
+  min-width: 0;
+}
+
+.breakdownTitle {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+}
+
+.breakdownList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.breakdownRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 40px 52px 64px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+
+  .shareBar {
+    width: 56px;
+    margin-right: 0;
+  }
+
+  @media (max-width: 520px) {
+    grid-template-columns: minmax(0, 1fr) 40px 52px 64px;
+
+    .shareBar {
+      display: none;
+    }
+  }
+}
+
+.breakdownName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.breakdownValue {
+  text-align: right;
+  font-family: $font-mono;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Narrow screens keep Key, Tokens, Est. cost and Status; Requests, Share and Trend move out of
+   the table (Trend reappears under the key name) so nothing important hides off-screen. */
+@media (max-width: 640px) {
+  .table {
+    min-width: 0;
+
+    th,
+    td {
+      padding: 10px 6px;
+    }
+
+    thead th {
+      white-space: normal;
+    }
+  }
+
+  .colWide {
+    display: none;
+  }
+
+  .mobileTrend {
+    display: block;
+    padding: 2px 0 0 18px;
+  }
+
+  .keyButton {
+    max-width: 104px;
+  }
+
+  .kpiCard {
+    padding: $spacing-md;
+  }
+
+  .kpiValue {
+    font-size: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .content,
+  .ghostButton {
+    transition: none;
+  }
+}

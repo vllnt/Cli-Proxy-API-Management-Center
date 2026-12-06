@@ -105,6 +105,7 @@ class ApiClient {
       apiError.apiCode = parsedError.apiCode;
       apiError.details = error.data;
       apiError.data = error.data;
+      apiError.retryAfterMs = error.retryAfterMs;
 
       // 401 未授权 - 触发登出事件
       if (error.status === 401) {

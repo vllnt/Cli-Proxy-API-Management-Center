@@ -7,6 +7,7 @@ import {
   PageTransitionLayerContext,
   type LayerStatus,
 } from './PageTransitionLayer';
+import { followSamePageLocation } from './pageTransitionLocation';
 import './PageTransition.scss';
 
 interface PageTransitionProps {
@@ -99,6 +100,12 @@ export function PageTransition({
     if (typeof document === 'undefined') return null;
     return document.scrollingElement as HTMLElement | null;
   }, [scrollContainerRef]);
+
+  // Same page, new query string or hash: keep the layer, hand it the new location.
+  useLayoutEffect(() => {
+    if (isAnimating) return;
+    setLayers((prev) => followSamePageLocation(prev, location));
+  }, [isAnimating, location]);
 
   useLayoutEffect(() => {
     if (isAnimating) return;

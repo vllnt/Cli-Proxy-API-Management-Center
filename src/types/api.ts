@@ -19,4 +19,6 @@ export type ApiError = Error & {
   apiCode?: string;
   details?: unknown;
   data?: unknown;
+  /** Server-requested wait before retrying (`Retry-After`), in milliseconds. */
+  retryAfterMs?: number;
 };

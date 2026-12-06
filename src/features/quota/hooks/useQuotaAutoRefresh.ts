@@ -26,7 +26,7 @@ export interface QuotaAutoRefreshSchedulerOptions {
   subscribeVisibility?: (listener: () => void) => () => void;
 }
 
-const defaultIsHidden = () =>
+export const defaultIsHidden = () =>
   typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
 const defaultSetInterval = (callback: () => void, delay: number) =>
@@ -34,7 +34,7 @@ const defaultSetInterval = (callback: () => void, delay: number) =>
 
 const defaultClearInterval = (id: unknown) => window.clearInterval(id as number);
 
-const defaultSubscribeVisibility = (listener: () => void) => {
+export const defaultSubscribeVisibility = (listener: () => void) => {
   document.addEventListener('visibilitychange', listener);
   return () => document.removeEventListener('visibilitychange', listener);
 };
