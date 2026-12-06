@@ -12,6 +12,9 @@ import {
   useNotificationStore,
 } from '@/stores';
 import type { AuthFileItem } from '@/types';
+import { runWithFreshQuotaReads } from '@/services/api';
+import { useQuotaFreshnessStore } from '@/stores/useQuotaFreshnessStore';
+import { normalizeAuthIndex } from '@/utils/authIndex';
 import { getStatusFromError } from '@/utils/quota';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { enrichQuotaInBackground } from '../quotaEnrichment';
@@ -41,8 +44,11 @@ export function useQuotaActions(disableControls: boolean) {
       }));
 
       try {
-        const data = await adapter.fetchQuota(file, t);
+        const data = await runWithFreshQuotaReads(() => adapter.fetchQuota(file, t));
         commitIfQuotaCacheCurrent(cacheGeneration, () => {
+          useQuotaFreshnessStore
+            .getState()
+            .markUpdated(cacheKey, normalizeAuthIndex(file['auth_index'] ?? file.authIndex));
           const successState = adapter.buildSuccessState(data);
           setQuota((prev) => ({
             ...prev,

@@ -11,6 +11,12 @@
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { captureQuotaCacheGeneration, commitIfQuotaCacheCurrent } from '@/stores';
+import {
+  shouldKeepQuotaAfterFailure,
+  useQuotaFreshnessStore,
+} from '@/stores/useQuotaFreshnessStore';
+import { runWithFreshQuotaReads } from '@/services/api';
+import { normalizeAuthIndex } from '@/utils/authIndex';
 import { getStatusFromError } from '@/utils/quota';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { shouldKeepQuotaContentDuringRefresh, type QuotaFileEntry } from '../logic';
@@ -40,7 +46,7 @@ export function useQuotaBatchLoader() {
       if (targets.length === 0) return;
       loadingRef.current = true;
       const requestId = ++requestIdRef.current;
-      const { preserveExisting = false } = options;
+      const { preserveExisting = false, forceFresh = false } = options;
       const cacheGeneration = captureQuotaCacheGeneration();
       setBatchLoading(true);
 
@@ -73,11 +79,15 @@ export function useQuotaBatchLoader() {
               });
             });
 
+            const fetchOne = (file: QuotaFileEntry['file']) =>
+              forceFresh
+                ? runWithFreshQuotaReads(() => adapter.fetchQuota(file, t))
+                : adapter.fetchQuota(file, t);
             const results = await Promise.all(
               entries.map(async ({ file }): Promise<BatchFetchResult> => {
                 const cacheKey = getQuotaCacheKey(file);
                 try {
-                  const data = await adapter.fetchQuota(file, t);
+                  const data = await fetchOne(file);
                   return { name: file.name, cacheKey, status: 'success', data };
                 } catch (err: unknown) {
                   const message = err instanceof Error ? err.message : t('common.unknown_error');
@@ -97,17 +107,43 @@ export function useQuotaBatchLoader() {
             const committedStates = new Map<string, QuotaCardState>();
             setQuota((prev) => {
               const nextState = { ...prev };
-              results.forEach((result) => {
+              const freshness = useQuotaFreshnessStore.getState();
+              results.forEach((result, index) => {
                 commitIfQuotaCacheCurrent(
                   cacheGeneration,
                   () => {
-                    nextState[result.cacheKey] =
-                      result.status === 'success'
-                        ? adapter.buildSuccessState(result.data)
-                        : adapter.buildErrorState(
-                            result.error || t('common.unknown_error'),
-                            result.errorStatus
-                          );
+                    if (result.status === 'success') {
+                      nextState[result.cacheKey] = adapter.buildSuccessState(result.data);
+                      committedStates.set(result.cacheKey, nextState[result.cacheKey]);
+                      freshness.markUpdated(
+                        result.cacheKey,
+                        normalizeAuthIndex(
+                          entries[index].file['auth_index'] ?? entries[index].file.authIndex
+                        )
+                      );
+                      return;
+                    }
+                    // A provider that is limiting or unreachable must not wipe good data:
+                    // keep it, with its age, and let the card say the refresh is pending.
+                    if (
+                      preserveExisting &&
+                      prev[result.cacheKey]?.status === 'success' &&
+                      shouldKeepQuotaAfterFailure(
+                        result.errorStatus,
+                        freshness.updatedAt[result.cacheKey],
+                        Date.now()
+                      )
+                    ) {
+                      freshness.markFailure(result.cacheKey, {
+                        status: result.errorStatus,
+                        at: Date.now(),
+                      });
+                      return;
+                    }
+                    nextState[result.cacheKey] = adapter.buildErrorState(
+                      result.error || t('common.unknown_error'),
+                      result.errorStatus
+                    );
                     committedStates.set(result.cacheKey, nextState[result.cacheKey]);
                   },
                   result.name

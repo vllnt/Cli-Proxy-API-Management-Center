@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import type { QuotaFileEntry } from '../logic';
-import { QUOTA_AUTO_REFRESH_INTERVAL_MS } from '../constants';
+import {
+  QUOTA_AUTO_REFRESH_INTERVAL_MS,
+  QUOTA_VISIBILITY_REFRESH_MIN_GAP_MS,
+} from '../constants';
 
 export interface LoadQuotaOptions {
   /** Keep already rendered quota content visible during a background refresh. */
   preserveExisting?: boolean;
+  /** A person asked for this refresh: ask the gateway for fresh data, not a saved answer. */
+  forceFresh?: boolean;
 }
 
 export type LoadQuota = (targets: QuotaFileEntry[], options?: LoadQuotaOptions) => Promise<void>;
 
 export interface QuotaAutoRefreshSchedulerOptions {
   intervalMs?: number;
+  visibilityMinGapMs?: number;
   isHidden?: () => boolean;
   now?: () => number;
   onNextRefreshAt?: (timestamp: number) => void;
@@ -45,6 +51,7 @@ export const getQuotaRefreshSecondsRemaining = (
 
 /**
  * Run one refresh immediately, then on a single interval while the page is visible.
+ * Coming back to a hidden tab refreshes only when the last refresh is old enough.
  * The returned disposer is safe to call more than once and makes late timer events inert.
  */
 export function createQuotaAutoRefreshScheduler(
@@ -53,6 +60,7 @@ export function createQuotaAutoRefreshScheduler(
 ): () => void {
   const {
     intervalMs = QUOTA_AUTO_REFRESH_INTERVAL_MS,
+    visibilityMinGapMs = QUOTA_VISIBILITY_REFRESH_MIN_GAP_MS,
     isHidden = defaultIsHidden,
     now = Date.now,
     onNextRefreshAt,
@@ -61,17 +69,22 @@ export function createQuotaAutoRefreshScheduler(
     subscribeVisibility = defaultSubscribeVisibility,
   } = options;
   let active = true;
+  let lastRunAt: number | null = null;
 
   const run = () => {
     if (!active || isHidden()) return;
-    onNextRefreshAt?.(now() + intervalMs);
+    lastRunAt = now();
+    onNextRefreshAt?.(lastRunAt + intervalMs);
     refresh();
   };
 
   run();
   const timerId = schedule(run, intervalMs);
   const unsubscribeVisibility = subscribeVisibility(() => {
-    if (!isHidden()) run();
+    if (isHidden()) return;
+    // Switching tabs back and forth must not turn into a burst of provider calls.
+    if (lastRunAt !== null && now() - lastRunAt < visibilityMinGapMs) return;
+    run();
   });
 
   return () => {

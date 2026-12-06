@@ -5,6 +5,8 @@
 import { apiClient } from './client';
 import type { HttpRequestConfig } from './http';
 import { isRecord } from '@/utils/helpers';
+import { useQuotaFreshnessStore, type QuotaCacheState } from '@/stores/useQuotaFreshnessStore';
+import { normalizeAuthIndex } from '@/utils/authIndex';
 
 export interface ApiCallRequest {
   authIndex?: string;
@@ -76,16 +78,70 @@ export const getApiCallErrorMessage = (result: ApiCallResult): string => {
   return message || 'Request failed';
 };
 
+const firstHeader = (header: Record<string, string[]>, name: string): string | undefined => {
+  const key = Object.keys(header).find((candidate) => candidate.toLowerCase() === name);
+  return key ? header[key]?.[0] : undefined;
+};
+
+const CACHE_STATES: readonly QuotaCacheState[] = ['miss', 'hit', 'stale', 'negative'];
+
+/**
+ * The gateway saves quota answers and says so in these headers. Keep what they say so the
+ * page can show when the data is from instead of an error while a provider is limiting.
+ */
+const recordGatewayCacheNote = (
+  authIndex: string | undefined,
+  url: string,
+  header: Record<string, string[]>
+) => {
+  const normalized = normalizeAuthIndex(authIndex);
+  const state = firstHeader(header, 'x-cliproxy-cache');
+  if (!normalized || !state || !CACHE_STATES.includes(state as QuotaCacheState)) return;
+  const now = Date.now();
+  const ageSeconds = Number(firstHeader(header, 'x-cliproxy-cache-age'));
+  const retrySeconds = Number(firstHeader(header, 'retry-after'));
+  const backingOff = state === 'stale' || state === 'negative';
+  useQuotaFreshnessStore.getState().recordNote(normalized, url, {
+    state: state as QuotaCacheState,
+    at: now,
+    ageMs: Number.isFinite(ageSeconds) && ageSeconds > 0 ? ageSeconds * 1000 : 0,
+    retryAt:
+      backingOff && Number.isFinite(retrySeconds) && retrySeconds > 0
+        ? now + retrySeconds * 1000
+        : null,
+  });
+};
+
+let freshReadDepth = 0;
+
+/**
+ * Ask the gateway for a fresh quota answer instead of a saved one. It still refuses to ask
+ * the provider more than once every few seconds per account.
+ */
+export async function runWithFreshQuotaReads<T>(work: () => Promise<T>): Promise<T> {
+  freshReadDepth += 1;
+  try {
+    return await work();
+  } finally {
+    freshReadDepth -= 1;
+  }
+}
+
 export const apiCallApi = {
   request: async (payload: ApiCallRequest, config?: HttpRequestConfig): Promise<ApiCallResult> => {
+    const outgoing =
+      freshReadDepth > 0 && payload.method.toUpperCase() === 'GET'
+        ? { ...payload, header: { ...payload.header, 'Cache-Control': 'no-cache' } }
+        : payload;
     const response = await apiClient.post<Record<string, unknown>>(
       '/requests/api-call',
-      payload,
+      outgoing,
       config
     );
     const statusCode = Number(response?.status_code ?? 0);
     const header = (response?.header ?? {}) as Record<string, string[]>;
     const { bodyText, body } = normalizeBody(response?.body);
+    recordGatewayCacheNote(payload.authIndex, payload.url, header);
 
     return {
       statusCode,

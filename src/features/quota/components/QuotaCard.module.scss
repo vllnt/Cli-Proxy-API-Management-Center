@@ -226,6 +226,19 @@
   overflow-wrap: anywhere;
 }
 
+/* ---------- freshness ---------- */
+
+.freshness {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-tertiary, var(--text-secondary));
+}
+
+.freshnessLimited {
+  color: var(--viz-warning, var(--text-secondary));
+}
+
 /* ---------- footer 动作 ---------- */
 
 .actionRow {
