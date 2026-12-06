@@ -5,7 +5,10 @@ import {
   DEFAULT_USAGE_FILTERS,
   USAGE_GRANULARITIES,
   USAGE_RANGES,
+  effectiveUsageGranularity,
   hasActiveUsageFilters,
+  resolveUsageRange,
+  usageGranularitiesFor,
   type UsageFilters,
 } from '../filters';
 import { keyDisplayName } from '../keyNames';
@@ -33,6 +36,14 @@ export function FilterBar({ filters, options, onChange, now }: FilterBarProps) {
     // Start the custom range from what was on screen: the last 7 days.
     patch({ range, customFrom: isoDay(now - 6 * 86_400_000), customTo: isoDay(now) });
   };
+
+  // Only granularities the gateway accepts for this range are offered; a stored choice that no
+  // longer fits shows (and requests) the next coarser one, and returns if the range shrinks.
+  const range = resolveUsageRange(filters, now);
+  const fitting = usageGranularitiesFor(range);
+  const granularityChoices = USAGE_GRANULARITIES.filter(
+    (value) => value === 'auto' || fitting.includes(value)
+  );
 
   const keyOptions = options.keys.map((option) => ({
     value: option.id,
@@ -117,8 +128,8 @@ export function FilterBar({ filters, options, onChange, now }: FilterBarProps) {
         </span>
         <Select
           size="sm"
-          value={filters.granularity}
-          options={USAGE_GRANULARITIES.map((value) => ({
+          value={effectiveUsageGranularity(filters.granularity, range)}
+          options={granularityChoices.map((value) => ({
             value,
             label: t(`usage_stats.granularity_${value}`),
           }))}

@@ -183,11 +183,44 @@ export const resolveUsageRange = (
   return { from: Math.max(start, to - MAX_RANGE_SECONDS), to };
 };
 
-export const toUsageQuery = (filters: UsageFilters, nowMs: number): UsageStatsQuery => ({
-  ...resolveUsageRange(filters, nowMs),
-  keys: filters.keys,
-  models: filters.models,
-  providers: filters.providers,
-  efforts: filters.efforts,
-  granularity: filters.granularity as UsageGranularity | 'auto',
-});
+/** The gateway answers 400 when a range needs more buckets than this. */
+export const MAX_USAGE_BUCKETS = 2000;
+const BUCKET_SECONDS = { '5m': 300, '1h': 3600, '1d': 86_400 } as const;
+type FixedGranularity = keyof typeof BUCKET_SECONDS;
+
+/**
+ * The fixed granularities (finest first) whose UTC-aligned buckets over `range` stay within
+ * the gateway's cap. One bucket of margin covers the end of a range moving with the clock.
+ */
+export const usageGranularitiesFor = (range: { from: number; to: number }): FixedGranularity[] =>
+  (Object.keys(BUCKET_SECONDS) as FixedGranularity[]).filter((granularity) => {
+    const step = BUCKET_SECONDS[granularity];
+    return Math.ceil(range.to / step) - Math.floor(range.from / step) + 1 <= MAX_USAGE_BUCKETS;
+  });
+
+/**
+ * What a request asks for: the chosen granularity, or the next coarser one that fits the range
+ * ("auto" is the gateway's own pick and always fits). A day always fits, since a range is
+ * at most 400 days.
+ */
+export const effectiveUsageGranularity = (
+  choice: UsageGranularityChoice,
+  range: { from: number; to: number }
+): UsageGranularityChoice =>
+  choice === 'auto'
+    ? choice
+    : (usageGranularitiesFor(range).find(
+        (granularity) => BUCKET_SECONDS[granularity] >= BUCKET_SECONDS[choice]
+      ) ?? '1d');
+
+export const toUsageQuery = (filters: UsageFilters, nowMs: number): UsageStatsQuery => {
+  const range = resolveUsageRange(filters, nowMs);
+  return {
+    ...range,
+    keys: filters.keys,
+    models: filters.models,
+    providers: filters.providers,
+    efforts: filters.efforts,
+    granularity: effectiveUsageGranularity(filters.granularity, range) as UsageGranularity | 'auto',
+  };
+};

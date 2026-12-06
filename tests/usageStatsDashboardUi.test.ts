@@ -400,6 +400,27 @@ describe('usage dashboard locales', () => {
 
   test.each(['zh-CN', 'zh-TW', 'ru'])('%s has the same keys and placeholders as English', (code) => {
     const other = read(code).usage_stats;
+describe('usage dashboard granularity for long ranges', () => {
+  test('a range too long for the stored granularity shows the coarser one that will be requested', async () => {
+    const { snapshot } = await loaded();
+    const filters = {
+      ...DEFAULT_USAGE_FILTERS,
+      range: 'custom' as const,
+      customFrom: '2026-09-12',
+      customTo: '2026-12-05',
+      granularity: '1h' as const,
+    };
+    const later = Date.parse('2026-12-07T09:00:00Z');
+    const bar = text(render(props(snapshot, { filters, now: later })));
+    expect(bar).toMatch(/Granularity\s+1 day/);
+    // A short range keeps the stored choice.
+    const week = text(
+      render(props(snapshot, { filters: { ...DEFAULT_USAGE_FILTERS, granularity: '1h' }, now: later }))
+    );
+    expect(week).toMatch(/Granularity\s+1 hour/);
+  });
+});
+
     expect(Object.keys(other).sort()).toEqual(Object.keys(english).sort());
     for (const [key, value] of Object.entries(english)) {
       expect(typeof other[key]).toBe('string');

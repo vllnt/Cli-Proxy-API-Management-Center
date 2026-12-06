@@ -6,6 +6,7 @@ import {
   resolveDrillKey,
   resolveUsageRange,
   toUsageQuery,
+  usageGranularitiesFor,
   usageMetricChoiceOf,
   usageRequestKey,
   writeUsageFilters,
@@ -171,6 +172,55 @@ describe('usage filters as a gateway query', () => {
     expect(query.providers).toEqual(['provider-a', 'provider-b']);
     expect(query.efforts).toEqual(['high']);
     expect(query.granularity).toBe('1h');
+  });
+});
+
+describe('usage granularity against the gateway bucket cap', () => {
+  const custom = (customFrom: string, customTo: string, granularity: UsageFilters['granularity']) => ({
+    ...DEFAULT_USAGE_FILTERS,
+    range: 'custom' as const,
+    customFrom,
+    customTo,
+    granularity,
+  });
+  const LATER = Date.parse('2026-12-07T09:00:00Z');
+
+  test('85 whole days at 1 hour is 2040 buckets: the request goes out at 1 day instead', () => {
+    const filters = custom('2026-09-12', '2026-12-05', '1h');
+    const range = resolveUsageRange(filters, LATER);
+    expect((range.to - range.from) / 3600).toBe(2040);
+    expect(toUsageQuery(filters, LATER).granularity).toBe('1d');
+    // Ending today it stops at now, and is still over the cap.
+    expect(toUsageQuery(filters, NOW).granularity).toBe('1d');
+    expect(toUsageQuery(custom('2026-09-12', '2026-12-05', '5m'), LATER).granularity).toBe('1d');
+  });
+
+  test('a week at 5 minutes is over the cap and goes out hourly; a day at 5 minutes fits', () => {
+    expect(toUsageQuery({ ...DEFAULT_USAGE_FILTERS, granularity: '5m' }, NOW).granularity).toBe('1h');
+    expect(toUsageQuery({ ...DEFAULT_USAGE_FILTERS, range: '24h', granularity: '5m' }, NOW).granularity).toBe(
+      '5m'
+    );
+  });
+
+  test('a choice that fits is kept, and auto is always left to the gateway', () => {
+    expect(toUsageQuery({ ...DEFAULT_USAGE_FILTERS, granularity: '1h' }, NOW).granularity).toBe('1h');
+    expect(toUsageQuery({ ...DEFAULT_USAGE_FILTERS, granularity: '1d' }, NOW).granularity).toBe('1d');
+    expect(toUsageQuery(custom('2025-01-01', '2026-12-05', 'auto'), NOW).granularity).toBe('auto');
+  });
+
+  test('a day always fits, even for the longest range', () => {
+    const longest = resolveUsageRange(custom('2020-01-01', '2026-12-05', '1d'), NOW);
+    expect(usageGranularitiesFor(longest)).toEqual(['1d']);
+    expect(toUsageQuery(custom('2020-01-01', '2026-12-05', '5m'), NOW).granularity).toBe('1d');
+  });
+
+  test('only the granularities that fit the range are offered', () => {
+    const day = resolveUsageRange({ ...DEFAULT_USAGE_FILTERS, range: '24h' }, NOW);
+    const week = resolveUsageRange(DEFAULT_USAGE_FILTERS, NOW);
+    const quarter = resolveUsageRange(custom('2026-09-01', '2026-11-30', 'auto'), NOW);
+    expect(usageGranularitiesFor(day)).toEqual(['5m', '1h', '1d']);
+    expect(usageGranularitiesFor(week)).toEqual(['1h', '1d']);
+    expect(usageGranularitiesFor(quarter)).toEqual(['1d']);
   });
 });
 
