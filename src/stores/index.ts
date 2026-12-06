@@ -14,3 +14,4 @@ export {
   useQuotaStore,
 } from './useQuotaStore';
 export { useQuotaFreshnessStore } from './useQuotaFreshnessStore';
+export { useUsageStatsStore } from './useUsageStatsStore';

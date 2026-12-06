@@ -17,6 +17,7 @@ import { LiveWire } from './components/LiveWire';
 import { Meter } from './components/Meter';
 import { Sparkline } from './components/Sparkline';
 import { ThroughputChart } from './components/ThroughputChart';
+import { UsageSection } from './usage/UsageSection';
 import { useCountUp, useRevealGroup, useRevealOnScroll } from '@/hooks/motion';
 import { providerLabel, splitWindowMinutes, toneForSuccessRate, type MeterTone } from './utils';
 import styles from './dashboard.module.scss';
@@ -337,6 +338,9 @@ export function DashboardPage() {
           </article>
         ))}
       </section>
+
+      {/* ---------- Per-key usage ---------- */}
+      <UsageSection />
 
       {/* ---------- Traffic ---------- */}
       <section className={styles.section} ref={trafficRef}>
