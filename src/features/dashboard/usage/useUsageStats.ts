@@ -42,6 +42,26 @@ const failureRank = (error: unknown): number => {
   return status === 429 || status === 503 ? 1 : 2;
 };
 
+/**
+ * The failure to report when several requests failed. A `Retry-After` is a promise about the
+ * gateway, not about one request, so the reported failure carries the longest wait that any
+ * 429 or 503 asked for. A "turned off" 503 stays as it is: it has no wait to merge.
+ */
+const pickFailure = (failures: unknown[]): unknown => {
+  const [chosen] = [...failures].sort((a, b) => failureRank(a) - failureRank(b));
+  if (isUsageDisabledError(chosen) || typeof chosen !== 'object' || chosen === null) return chosen;
+  const waits = failures
+    .filter((failure) => {
+      const status = (failure as ApiError | undefined)?.status;
+      return status === 429 || status === 503;
+    })
+    .map((failure) => (failure as ApiError).retryAfterMs)
+    .filter((wait): wait is number => typeof wait === 'number');
+  if (waits.length === 0) return chosen;
+  (chosen as ApiError).retryAfterMs = Math.max(...waits);
+  return chosen;
+};
+
 export const loadUsageSnapshot = async (
   filters: UsageFilters,
   signal: AbortSignal,
@@ -77,9 +97,7 @@ export const loadUsageSnapshot = async (
   const failures = settled
     .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     .map((result) => result.reason as unknown);
-  if (failures.length > 0) {
-    throw failures.sort((a, b) => failureRank(a) - failureRank(b))[0];
-  }
+  if (failures.length > 0) throw pickFailure(failures);
 
   const [summary, leaderboard, timeseries, models, efforts] = settled.map(
     (result) => (result as PromiseFulfilledResult<unknown>).value

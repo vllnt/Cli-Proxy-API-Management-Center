@@ -8,7 +8,7 @@ import {
 } from '@/features/dashboard/usage/refresh';
 import { DEFAULT_USAGE_FILTERS } from '@/features/dashboard/usage/filters';
 import { loadUsageSnapshot } from '@/features/dashboard/usage/useUsageStats';
-import { apiFailure, mockUsageApi } from './helpers/usageStats';
+import { apiFailure, defaultResponder, mockUsageApi } from './helpers/usageStats';
 
 const MINUTE = 60_000;
 
@@ -344,3 +344,28 @@ describe('usage refresher failures', () => {
     expect(h.loads).toBe(2);
   });
 });
+  test('when several requests fail, the longest Retry-After sets the wait, whichever failure is reported', async () => {
+    const api = mockUsageApi(({ path, params }) => {
+      if (path.endsWith('/leaderboard')) throw apiFailure(429, 'slow down', 2_000);
+      if (path.endsWith('/timeseries')) throw apiFailure(503, 'busy', 10 * MINUTE);
+      return defaultResponder({ path, params });
+    });
+    try {
+      const controller = new AbortController();
+      const h = track(
+        harness(async () => {
+          await loadUsageSnapshot(DEFAULT_USAGE_FILTERS, controller.signal);
+        })
+      );
+      await settle();
+      expect(h.log.errors).toHaveLength(1);
+      expect(h.log.errors[0].retryAt).toBe(h.clock + 10 * MINUTE);
+      await h.elapse(9 * MINUTE);
+      expect(h.loads).toBe(1);
+      await h.elapse(MINUTE);
+      expect(h.loads).toBe(2);
+    } finally {
+      api.restore();
+    }
+  });
+
