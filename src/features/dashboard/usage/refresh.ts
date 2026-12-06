@@ -9,6 +9,8 @@
 
 import {
   createQuotaAutoRefreshScheduler,
+  defaultIsHidden,
+  defaultSubscribeVisibility,
   type QuotaAutoRefreshSchedulerOptions,
 } from '@/features/quota/hooks/useQuotaAutoRefresh';
 import { isTransientQuotaFailure } from '@/stores/useQuotaFreshnessStore';
@@ -18,6 +20,13 @@ import type { ApiError } from '@/types';
 export const USAGE_REFRESH_INTERVAL_MS = 60_000;
 export const USAGE_BACKOFF_MAX_MS = 15 * 60_000;
 const RETRY_AFTER_MAX_MS = 60 * 60_000;
+/**
+ * An automatic refresh (a timer tick, or the return to a hidden tab) never follows a request by
+ * less than a minute. One second of slack keeps the regular cadence when a tick fires a moment
+ * after the previous one did, and still blocks real overlaps: a refresh on return to the tab
+ * and the timer's tick a second later.
+ */
+const AUTOMATIC_MIN_GAP_MS = USAGE_REFRESH_INTERVAL_MS - 1_000;
 
 /**
  * Wait after the n-th failure in a row: 2 min, 4 min, 8 min ... capped at 15 min. A longer
@@ -68,9 +77,20 @@ export function createUsageRefresher(options: UsageRefresherOptions): UsageRefre
   let failures = 0;
   let blockedUntil = 0;
   let stopped = false;
+  let lastStartAt: number | null = null;
+  let wantedWhileHidden = false;
+  const isHidden = scheduler?.isHidden ?? defaultIsHidden;
+  const subscribeVisibility = scheduler?.subscribeVisibility ?? defaultSubscribeVisibility;
 
+  // Every request starts here, whatever asked for it, so nothing is sent from a hidden tab.
   const start = () => {
     if (stopped) return;
+    if (isHidden()) {
+      // Remember that the view changed or was asked for; the tab fetches it when it is back.
+      wantedWhileHidden = true;
+      return;
+    }
+    wantedWhileHidden = false;
     const key = getKey();
     if (inflight) {
       // The same request is already on its way: share it instead of sending it again.
@@ -83,6 +103,7 @@ export function createUsageRefresher(options: UsageRefresherOptions): UsageRefre
 
     const entry = { key, controller: new AbortController() };
     inflight = entry;
+    lastStartAt = now();
     onStart?.();
     load(entry.controller.signal).then(
       () => {
@@ -106,11 +127,21 @@ export function createUsageRefresher(options: UsageRefresherOptions): UsageRefre
     );
   };
 
-  const stopScheduler = createQuotaAutoRefreshScheduler(start, {
+  const automatic = () => {
+    if (lastStartAt !== null && now() - lastStartAt < AUTOMATIC_MIN_GAP_MS) return;
+    start();
+  };
+
+  const stopScheduler = createQuotaAutoRefreshScheduler(automatic, {
     intervalMs: USAGE_REFRESH_INTERVAL_MS,
     visibilityMinGapMs: USAGE_REFRESH_INTERVAL_MS,
     now,
     ...scheduler,
+  });
+  // The scheduler waits a minute after its last run before refreshing on return to the tab, but
+  // a view changed while the tab was hidden is wanted at once.
+  const stopVisibility = subscribeVisibility(() => {
+    if (wantedWhileHidden && !isHidden()) start();
   });
 
   return {
@@ -120,6 +151,7 @@ export function createUsageRefresher(options: UsageRefresherOptions): UsageRefre
       if (stopped) return;
       stopped = true;
       stopScheduler();
+      stopVisibility();
       inflight?.controller.abort();
       inflight = null;
     },

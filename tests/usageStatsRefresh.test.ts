@@ -33,11 +33,12 @@ function harness(
   let tick: (() => void) | null = null;
   let nextTick = 0;
   let period = 0;
-  let onVisibility: (() => void) | null = null;
+  const visibilityListeners = new Set<() => void>();
   const pending: Pending[] = [];
   const log = { starts: 0, successes: 0, errors: [] as Array<{ error: unknown; retryAt: number | null }> };
   let key = 'view-1';
   let loads = 0;
+  const loadedKeys: string[] = [];
 
   const refresher: UsageRefresher = createUsageRefresher({
     now: () => clock,
@@ -53,6 +54,7 @@ function harness(
     },
     load: (signal) => {
       loads += 1;
+      loadedKeys.push(key);
       return loader(signal, pending);
     },
     scheduler: {
@@ -67,9 +69,9 @@ function harness(
         tick = null;
       },
       subscribeVisibility: (listener) => {
-        onVisibility = listener;
+        visibilityListeners.add(listener);
         return () => {
-          onVisibility = null;
+          visibilityListeners.delete(listener);
         };
       },
     },
@@ -82,6 +84,7 @@ function harness(
     get loads() {
       return loads;
     },
+    loadedKeys,
     get period() {
       return period;
     },
@@ -97,7 +100,10 @@ function harness(
     setHidden: (value: boolean) => {
       hidden = value;
     },
-    visibilityChanged: () => onVisibility?.(),
+    get visibilityListeners() {
+      return visibilityListeners.size;
+    },
+    visibilityChanged: () => [...visibilityListeners].forEach((listener) => listener()),
     async elapse(ms: number) {
       // Let the request started at creation (or by the last call) finish, as it would in
       // the milliseconds a real answer takes.
@@ -205,11 +211,71 @@ describe('usage refresher schedule', () => {
     expect(h.loads).toBe(2);
   });
 
+  test('a refresh on return to the tab is not followed by the timer a second later', async () => {
+    const h = track(harness());
+    expect(h.loads).toBe(1);
+    h.setHidden(true);
+    await h.elapse(119_000);
+    expect(h.loads).toBe(1);
+
+    h.setHidden(false);
+    h.visibilityChanged();
+    await settle();
+    expect(h.loads).toBe(2);
+
+    // The timer's tick at 120 s is one second after that refresh: skipped.
+    await h.elapse(1_000);
+    expect(h.loads).toBe(2);
+    // The next tick is a full minute after the refresh on return.
+    await h.elapse(60_000);
+    expect(h.loads).toBe(3);
+  });
+
+  test('a manual refresh moves the next automatic one a minute out, so requests never bunch up', async () => {
+    const h = track(harness());
+    await h.elapse(30_000);
+    h.refresher.refresh();
+    expect(h.loads).toBe(2);
+    // The tick at 60 s is only 30 s after the manual refresh.
+    await h.elapse(30_000);
+    expect(h.loads).toBe(2);
+    await h.elapse(60_000);
+    expect(h.loads).toBe(3);
+  });
+
+  test('a view changed while the tab is hidden sends nothing, and is fetched once the tab is back', async () => {
+    const h = track(harness());
+    await settle();
+    expect(h.loadedKeys).toEqual(['view-1']);
+
+    // The filter debounce fires after the person switched tabs.
+    h.setKey('view-2');
+    h.setHidden(true);
+    h.refresher.refresh();
+    h.refresher.refresh();
+    expect(h.loads).toBe(1);
+    expect(h.log.starts).toBe(1);
+
+    // Back after seconds, well inside the scheduler's one-minute wait: the new view loads now.
+    h.setHidden(false);
+    h.visibilityChanged();
+    await settle();
+    expect(h.loadedKeys).toEqual(['view-1', 'view-2']);
+    expect(h.log.starts).toBe(2);
+
+    // Nothing was left over: the next visibility event sends no more.
+    h.visibilityChanged();
+    await settle();
+    expect(h.loads).toBe(2);
+  });
+
   test('stop clears the timer, aborts the request in flight and ignores late answers', async () => {
     const h = track(harness((signal, pending) => new Promise((resolve, reject) => pending.push({ signal, resolve, reject }))));
     expect(h.pending).toHaveLength(1);
+    expect(h.visibilityListeners).toBeGreaterThan(0);
     h.refresher.stop();
     expect(h.timerActive).toBe(false);
+    expect(h.visibilityListeners).toBe(0);
     expect(h.pending[0].signal.aborted).toBe(true);
     h.pending[0].reject(new DOMException('aborted', 'AbortError'));
     await settle();
@@ -321,29 +387,6 @@ describe('usage refresher failures', () => {
     expect(busy.log.errors[0].retryAt).toBe(busy.clock + 5 * MINUTE);
   });
 
-  test('a long outage never makes more than one attempt per backoff step', async () => {
-    const h = track(harness(() => Promise.reject(apiFailure(503))));
-    await h.elapse(60 * MINUTE);
-    // 2, 4, 8, then 15-minute steps: attempts at 0, 2, 6, 14, 29, 44, 59 minutes.
-    expect(h.loads).toBe(7);
-  });
-
-  test('a network error counts as transient', async () => {
-    const h = track(harness(() => Promise.reject(new Error('network down'))));
-    await settle();
-    expect(h.log.errors[0].retryAt).toBe(h.clock + 2 * MINUTE);
-  });
-
-  test('a rejected request (400) reports no wait and keeps the normal minute schedule', async () => {
-    const h = track(harness(() => Promise.reject(apiFailure(400, 'bad request'))));
-    await settle();
-    expect(h.log.errors).toHaveLength(1);
-    expect(h.log.errors[0].retryAt).toBeNull();
-    expect(h.refresher.getRetryAt()).toBe(0);
-    await h.elapse(MINUTE);
-    expect(h.loads).toBe(2);
-  });
-});
   test('when several requests fail, the longest Retry-After sets the wait, whichever failure is reported', async () => {
     const api = mockUsageApi(({ path, params }) => {
       if (path.endsWith('/leaderboard')) throw apiFailure(429, 'slow down', 2_000);
@@ -369,3 +412,26 @@ describe('usage refresher failures', () => {
     }
   });
 
+  test('a long outage never makes more than one attempt per backoff step', async () => {
+    const h = track(harness(() => Promise.reject(apiFailure(503))));
+    await h.elapse(60 * MINUTE);
+    // 2, 4, 8, then 15-minute steps: attempts at 0, 2, 6, 14, 29, 44, 59 minutes.
+    expect(h.loads).toBe(7);
+  });
+
+  test('a network error counts as transient', async () => {
+    const h = track(harness(() => Promise.reject(new Error('network down'))));
+    await settle();
+    expect(h.log.errors[0].retryAt).toBe(h.clock + 2 * MINUTE);
+  });
+
+  test('a rejected request (400) reports no wait and keeps the normal minute schedule', async () => {
+    const h = track(harness(() => Promise.reject(apiFailure(400, 'bad request'))));
+    await settle();
+    expect(h.log.errors).toHaveLength(1);
+    expect(h.log.errors[0].retryAt).toBeNull();
+    expect(h.refresher.getRetryAt()).toBe(0);
+    await h.elapse(MINUTE);
+    expect(h.loads).toBe(2);
+  });
+});
