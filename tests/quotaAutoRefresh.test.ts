@@ -5,7 +5,10 @@ import {
   getQuotaAutoRefreshSignature,
   getQuotaRefreshSecondsRemaining,
 } from '@/features/quota/hooks/useQuotaAutoRefresh';
-import { QUOTA_AUTO_REFRESH_INTERVAL_MS } from '@/features/quota/constants';
+import {
+  QUOTA_AUTO_REFRESH_INTERVAL_MS,
+  QUOTA_VISIBILITY_REFRESH_MIN_GAP_MS,
+} from '@/features/quota/constants';
 import type { QuotaFileEntry } from '@/features/quota/logic';
 import type { AuthFileItem } from '@/types';
 
@@ -22,6 +25,7 @@ describe('quota auto-refresh scheduler', () => {
     let cleared = false;
     let nextRefreshAt: number | null = null;
     let calls = 0;
+    let clock = 1_000;
 
     const dispose = createQuotaAutoRefreshScheduler(
       () => {
@@ -29,7 +33,7 @@ describe('quota auto-refresh scheduler', () => {
       },
       {
         isHidden: () => hidden,
-        now: () => 1_000,
+        now: () => clock,
         onNextRefreshAt: (timestamp) => {
           nextRefreshAt = timestamp;
         },
@@ -61,7 +65,15 @@ describe('quota auto-refresh scheduler', () => {
     timer?.();
     expect(calls).toBe(2);
 
+    // Coming back right after a refresh must not refresh again.
     hidden = false;
+    visibilityListener?.();
+    expect(calls).toBe(2);
+
+    // Coming back after a stale gap refreshes once.
+    clock += QUOTA_VISIBILITY_REFRESH_MIN_GAP_MS;
+    visibilityListener?.();
+    expect(calls).toBe(3);
     visibilityListener?.();
     expect(calls).toBe(3);
 
@@ -81,6 +93,13 @@ describe('quota auto-refresh scheduler', () => {
     expect(getQuotaAutoRefreshSignature(first)).not.toBe(
       getQuotaAutoRefreshSignature(changedIdentity)
     );
+  });
+});
+
+describe('quota auto-refresh cadence', () => {
+  test('is gentle enough for per-account provider rate limits', () => {
+    expect(QUOTA_AUTO_REFRESH_INTERVAL_MS).toBeGreaterThanOrEqual(120_000);
+    expect(QUOTA_VISIBILITY_REFRESH_MIN_GAP_MS).toBeGreaterThanOrEqual(30_000);
   });
 });
 

@@ -13,7 +13,9 @@ import { IconRefreshCw } from '@/components/ui/icons';
 import type { ResolvedTheme } from '@/types';
 import { resolveQuotaErrorMessage } from '@/utils/quota';
 import { maskEmailText } from '@/utils/format';
-import { getQuotaDisplayName } from '@/utils/quota/identity';
+import { getQuotaCacheKey, getQuotaDisplayName } from '@/utils/quota/identity';
+import { normalizeAuthIndex } from '@/utils/authIndex';
+import { resolveQuotaRetryAt, useQuotaFreshnessStore } from '@/stores/useQuotaFreshnessStore';
 import {
   getAuthFileIcon,
   getThemeSurfaceIconBackground,
@@ -86,6 +88,27 @@ export function QuotaCard(props: QuotaCardProps) {
     quota?.errorStatus,
     quota?.error || t('common.unknown_error')
   );
+  const cacheKey = getQuotaCacheKey(file);
+  const updatedAt = useQuotaFreshnessStore((state) => state.updatedAt[cacheKey]);
+  const refreshFailure = useQuotaFreshnessStore((state) => state.failures[cacheKey]);
+  const accountNotes = useQuotaFreshnessStore(
+    (state) => state.notes[normalizeAuthIndex(file['auth_index'] ?? file.authIndex) ?? '']
+  );
+  const retryAt = resolveQuotaRetryAt(accountNotes);
+  const formatClock = (timestamp: number) => new Date(timestamp).toLocaleTimeString();
+  // The data is shown with its age while the provider limits or fails; no error replaces it.
+  const freshnessNote =
+    status === 'success' && updatedAt !== undefined
+      ? refreshFailure || retryAt !== null
+        ? retryAt !== null
+          ? t('quota_management.refresh_limited_retry', {
+              time: formatClock(updatedAt),
+              retry: formatClock(retryAt),
+            })
+          : t('quota_management.refresh_limited', { time: formatClock(updatedAt) })
+        : t('quota_management.updated_at', { time: formatClock(updatedAt) })
+      : null;
+  const freshnessLimited = Boolean(refreshFailure) || retryAt !== null;
   const showReset =
     status === 'success' &&
     Boolean(adapter.resetQuota) &&
@@ -171,6 +194,15 @@ export function QuotaCard(props: QuotaCardProps) {
           <div className={styles.idleHint}>{t(`${adapter.i18nPrefix}.idle`)}</div>
         )}
       </div>
+
+      {freshnessNote && (
+        <p
+          className={`${styles.freshness} ${freshnessLimited ? styles.freshnessLimited : ''}`}
+          role="status"
+        >
+          {freshnessNote}
+        </p>
+      )}
 
       {status !== 'idle' && (
         <footer className={styles.actionRow}>
