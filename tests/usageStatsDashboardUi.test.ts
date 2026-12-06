@@ -336,6 +336,34 @@ describe('usage dashboard states', () => {
 });
 
 describe('usage dashboard hygiene', () => {
+describe('usage dashboard while a changed view loads', () => {
+  const chartOf = (markup: string) => {
+    const start = markup.indexOf('aria-labelledby="usage-chart-title"');
+    return markup.slice(start, markup.indexOf('</section>', start));
+  };
+
+  test('tokens kept on screen after switching to cost stay in token units, not dollars', async () => {
+    const { snapshot } = await loaded();
+    const chart = chartOf(
+      render(props(snapshot, { filters: { ...DEFAULT_USAGE_FILTERS, metric: 'cost' }, loading: true }))
+    );
+    expect(chart).toContain('Stacked chart of Tokens');
+    expect(chart).not.toContain('$');
+    expect(text(chart)).toContain('1K');
+    // The switch itself still shows the new choice as selected.
+    expect(chart).toMatch(/aria-pressed="true"[^>]*>Est\. cost</);
+  });
+
+  test('cost kept on screen after switching to tokens stays in dollars', async () => {
+    const { snapshot } = await loaded(defaultResponder, { ...DEFAULT_USAGE_FILTERS, metric: 'cost' });
+    const chart = chartOf(
+      render(props(snapshot, { filters: { ...DEFAULT_USAGE_FILTERS, metric: 'tokens' }, loading: true }))
+    );
+    expect(chart).toContain('Stacked chart of Est. cost');
+    expect(text(chart)).toContain('$1,000.00');
+  });
+});
+
   test('a key-like id is masked even if the gateway were to send one', async () => {
     const unexpected = ['unexpected', 'identifier', '0123456789abcdef'].join('-');
     const { snapshot } = await loaded(({ path, params }) =>

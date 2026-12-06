@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { UsageTimeseries } from '@/services/api';
-import { USAGE_METRICS, type UsageMetricChoice } from '../filters';
+import { USAGE_METRICS, usageMetricChoiceOf, type UsageMetricChoice } from '../filters';
 import { formatBucket, formatMetricValue } from '../format';
 import { useElementWidth } from '../hooks';
 import { keyDisplayName } from '../keyNames';
@@ -52,7 +52,9 @@ export function StackedChart({ data, metric, onMetricChange, colorSlots, onExpor
     () => stackSeries(data.series.map((s) => ({ id: s.id, values: widen(s.values) })), widen(data.buckets).length),
     [data]
   );
-  const ceiling = axisCeiling(stack.peak, metric !== 'cost');
+  // Data kept on screen while a new metric loads is still in its own units.
+  const shownMetric = usageMetricChoiceOf(data.metric);
+  const ceiling = axisCeiling(stack.peak, shownMetric !== 'cost');
   const slots = widen(data.buckets).length;
   const x = (index: number) => MARGIN.left + (slots <= 1 ? 0 : (index / (slots - 1)) * plotWidth);
   const y = (value: number) => MARGIN.top + plotHeight - (Math.min(value, ceiling) / ceiling) * plotHeight;
@@ -60,8 +62,8 @@ export function StackedChart({ data, metric, onMetricChange, colorSlots, onExpor
   const nameOf = (id: string, label: string) =>
     id === 'other' ? t('usage_stats.series_other') : keyDisplayName(id, label);
   const byId = new Map(data.series.map((series) => [series.id, series]));
-  const metricName = t(`usage_stats.metric_${metric}`);
-  const format = (value: number) => formatMetricValue(metric, value, locale);
+  const metricName = t(`usage_stats.metric_${shownMetric}`);
+  const format = (value: number) => formatMetricValue(shownMetric, value, locale);
 
   const labelIndexes = Array.from(
     new Set(plotWidth < 360 ? [0, count - 1] : [0, Math.floor((count - 1) / 2), count - 1])

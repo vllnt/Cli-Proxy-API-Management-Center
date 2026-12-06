@@ -6,6 +6,7 @@ import {
   resolveDrillKey,
   resolveUsageRange,
   toUsageQuery,
+  usageMetricChoiceOf,
   usageRequestKey,
   writeUsageFilters,
   type UsageFilters,
@@ -170,5 +171,15 @@ describe('usage filters as a gateway query', () => {
     expect(query.providers).toEqual(['provider-a', 'provider-b']);
     expect(query.efforts).toEqual(['high']);
     expect(query.granularity).toBe('1h');
+  });
+});
+
+describe('usage metric names', () => {
+  test('a metric the gateway reports maps back to the panel choice, and an unknown one to tokens', () => {
+    expect(usageMetricChoiceOf('est_cost_usd')).toBe('cost');
+    expect(usageMetricChoiceOf('total_tokens')).toBe('tokens');
+    expect(usageMetricChoiceOf('requests')).toBe('requests');
+    expect(usageMetricChoiceOf('weighted_tokens')).toBe('weighted');
+    expect(usageMetricChoiceOf('something_new' as never)).toBe('tokens');
   });
 });

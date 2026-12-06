@@ -23,6 +23,10 @@ export const USAGE_METRIC_API: Record<UsageMetricChoice, UsageMetric> = {
   weighted: 'weighted_tokens',
 };
 
+/** The panel's name for a metric the gateway reports, for data that carries its own metric. */
+export const usageMetricChoiceOf = (metric: UsageMetric): UsageMetricChoice =>
+  USAGE_METRICS.find((choice) => USAGE_METRIC_API[choice] === metric) ?? 'tokens';
+
 export interface UsageFilters {
   range: UsageRange;
   /** `YYYY-MM-DD` (UTC), only used by the custom range. */
