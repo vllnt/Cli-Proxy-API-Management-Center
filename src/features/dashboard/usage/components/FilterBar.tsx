@@ -11,7 +11,7 @@ import {
   usageGranularitiesFor,
   type UsageFilters,
 } from '../filters';
-import { keyDisplayName } from '../keyNames';
+import { keyDisplayName, safeKeyId } from '../keyNames';
 import { MultiSelect } from './MultiSelect';
 import styles from '../UsageDashboard.module.scss';
 
@@ -102,6 +102,7 @@ export function FilterBar({ filters, options, onChange, now }: FilterBarProps) {
         options={keyOptions}
         selected={filters.keys}
         onChange={(keys) => patch({ keys })}
+        unknownLabel={safeKeyId}
       />
       <MultiSelect
         label={t('usage_stats.filter_models')}

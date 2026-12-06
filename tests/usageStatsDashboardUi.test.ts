@@ -11,6 +11,7 @@ import {
 } from '@/features/dashboard/usage/components/UsageDashboardView';
 import { DEFAULT_USAGE_FILTERS } from '@/features/dashboard/usage/filters';
 import { DEFAULT_USAGE_THRESHOLDS } from '@/features/dashboard/usage/flags';
+import { safeKeyId } from '@/features/dashboard/usage/keyNames';
 import { isUsageDisabledError, loadUsageSnapshot } from '@/features/dashboard/usage/useUsageStats';
 import { assignColorSlots } from '@/features/dashboard/usage/stacking';
 import type { UsageSnapshot } from '@/stores/useUsageStatsStore';
@@ -335,7 +336,6 @@ describe('usage dashboard states', () => {
   });
 });
 
-describe('usage dashboard hygiene', () => {
 describe('usage dashboard while a changed view loads', () => {
   const chartOf = (markup: string) => {
     const start = markup.indexOf('aria-labelledby="usage-chart-title"');
@@ -364,6 +364,16 @@ describe('usage dashboard while a changed view loads', () => {
   });
 });
 
+describe('usage dashboard hygiene', () => {
+  test('a key pasted into the URL stays the filter but is shown masked, label and accessible name alike', async () => {
+    const { snapshot } = await loaded();
+    const pasted = ['pasted', 'secret', 'value', '0123456789abcdef'].join('-');
+    const markup = render(props(snapshot, { filters: { ...DEFAULT_USAGE_FILTERS, keys: [pasted] } }));
+    expect(markup).not.toContain(pasted);
+    expect(markup).toContain(`aria-label="Keys: ${safeKeyId(pasted)}"`);
+    expect(safeKeyId(pasted)).not.toBe(pasted);
+  });
+
   test('a key-like id is masked even if the gateway were to send one', async () => {
     const unexpected = ['unexpected', 'identifier', '0123456789abcdef'].join('-');
     const { snapshot } = await loaded(({ path, params }) =>
@@ -390,16 +400,6 @@ describe('usage dashboard while a changed view loads', () => {
   });
 });
 
-describe('usage dashboard locales', () => {
-  const read = (code: string) =>
-    JSON.parse(readFileSync(new URL(`../src/i18n/locales/${code}.json`, import.meta.url), 'utf8')) as {
-      usage_stats: Record<string, string>;
-    };
-  const english = read('en').usage_stats;
-  const placeholders = (value: string) => [...value.matchAll(/{{\s*(\w+)\s*}}/g)].map((match) => match[1]).sort();
-
-  test.each(['zh-CN', 'zh-TW', 'ru'])('%s has the same keys and placeholders as English', (code) => {
-    const other = read(code).usage_stats;
 describe('usage dashboard granularity for long ranges', () => {
   test('a range too long for the stored granularity shows the coarser one that will be requested', async () => {
     const { snapshot } = await loaded();
@@ -421,6 +421,16 @@ describe('usage dashboard granularity for long ranges', () => {
   });
 });
 
+describe('usage dashboard locales', () => {
+  const read = (code: string) =>
+    JSON.parse(readFileSync(new URL(`../src/i18n/locales/${code}.json`, import.meta.url), 'utf8')) as {
+      usage_stats: Record<string, string>;
+    };
+  const english = read('en').usage_stats;
+  const placeholders = (value: string) => [...value.matchAll(/{{\s*(\w+)\s*}}/g)].map((match) => match[1]).sort();
+
+  test.each(['zh-CN', 'zh-TW', 'ru'])('%s has the same keys and placeholders as English', (code) => {
+    const other = read(code).usage_stats;
     expect(Object.keys(other).sort()).toEqual(Object.keys(english).sort());
     for (const [key, value] of Object.entries(english)) {
       expect(typeof other[key]).toBe('string');

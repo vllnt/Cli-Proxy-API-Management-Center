@@ -15,12 +15,25 @@ interface MultiSelectProps {
   options: readonly MultiSelectOption[];
   selected: readonly string[];
   onChange: (next: string[]) => void;
+  /**
+   * How a selected value that the options do not list is shown (it came from a shared link).
+   * The value itself stays the filter; only its label changes. Defaults to the value.
+   */
+  unknownLabel?: (value: string) => string;
 }
 
 /** Options past this count get a search box. */
 const SEARCH_FROM = 8;
 
-export function MultiSelect({ label, options, selected, onChange }: MultiSelectProps) {
+const sameText = (value: string) => value;
+
+export function MultiSelect({
+  label,
+  options,
+  selected,
+  onChange,
+  unknownLabel = sameText,
+}: MultiSelectProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -34,9 +47,11 @@ export function MultiSelect({ label, options, selected, onChange }: MultiSelectP
     const known = new Set(options.map((option) => option.value));
     return [
       ...options,
-      ...selected.filter((value) => !known.has(value)).map((value) => ({ value, label: value })),
+      ...selected
+        .filter((value) => !known.has(value))
+        .map((value) => ({ value, label: unknownLabel(value) })),
     ];
-  }, [options, selected]);
+  }, [options, selected, unknownLabel]);
   const shown = query.trim()
     ? all.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase()))
     : all;
@@ -45,7 +60,7 @@ export function MultiSelect({ label, options, selected, onChange }: MultiSelectP
     selected.length === 0
       ? t('usage_stats.filter_all')
       : selected.length === 1
-        ? (all.find((option) => option.value === selected[0])?.label ?? selected[0])
+        ? (all.find((option) => option.value === selected[0])?.label ?? unknownLabel(selected[0]))
         : t('usage_stats.filter_selected', { count: selected.length });
 
   const toggle = (value: string, checked: boolean) =>
