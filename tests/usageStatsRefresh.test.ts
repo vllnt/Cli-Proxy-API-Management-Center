@@ -26,8 +26,12 @@ interface Pending {
  * interval at every full period on the way, exactly as a browser timer would.
  */
 function harness(
-  loader: (signal: AbortSignal, pending: Pending[]) => Promise<void> = () => Promise.resolve()
+  loader: (signal: AbortSignal, pending: Pending[]) => Promise<void> = () => Promise.resolve(),
+  /** Fire the first timer tick this late, as a busy browser can. */
+  firstTickLateMs = 0
 ) {
+  let lateMs = firstTickLateMs;
+  const startTimes: number[] = [];
   let clock = 1_000_000;
   let hidden = false;
   let tick: (() => void) | null = null;
@@ -45,6 +49,7 @@ function harness(
     getKey: () => key,
     onStart: () => {
       log.starts += 1;
+      startTimes.push(clock);
     },
     onSuccess: () => {
       log.successes += 1;
@@ -85,6 +90,7 @@ function harness(
       return loads;
     },
     loadedKeys,
+    startTimes,
     get period() {
       return period;
     },
@@ -109,8 +115,9 @@ function harness(
       // the milliseconds a real answer takes.
       await settle();
       const end = clock + ms;
-      while (tick && nextTick <= end) {
-        clock = nextTick;
+      while (tick && nextTick + lateMs <= end) {
+        clock = nextTick + lateMs;
+        lateMs = 0;
         nextTick += period;
         tick();
         await settle();
@@ -241,6 +248,36 @@ describe('usage refresher schedule', () => {
     expect(h.loads).toBe(2);
     await h.elapse(60_000);
     expect(h.loads).toBe(3);
+  });
+
+  test('every automatic request comes a full minute or more after the previous request, a manual one included', async () => {
+    const h = track(harness());
+    const manual = new Set<number>();
+    for (const at of [30_000, 61_000, 200_000, 259_000]) {
+      await h.elapse(at - (h.clock - 1_000_000));
+      h.refresher.refresh();
+      manual.add(h.clock);
+    }
+    await h.elapse(10 * MINUTE);
+    const gaps = h.startTimes
+      .map((at, i) => ({ at, gap: i === 0 ? Infinity : at - h.startTimes[i - 1] }))
+      .filter(({ at }) => !manual.has(at));
+    expect(gaps.length).toBeGreaterThan(8);
+    for (const { gap } of gaps) expect(gap).toBeGreaterThanOrEqual(MINUTE);
+  });
+
+  test('a manual refresh delays the next automatic one by exactly a minute, never by two', async () => {
+    const h = track(harness());
+    await h.elapse(30_000);
+    h.refresher.refresh();
+    await h.elapse(60_000);
+    expect(h.startTimes.map((at) => at - 1_000_000)).toEqual([0, 30_000, 90_000]);
+  });
+
+  test('a tick that fires late still refreshes, and the next one follows a minute after it', async () => {
+    const h = track(harness(undefined, 2_000));
+    await h.elapse(3 * MINUTE);
+    expect(h.startTimes.map((at) => at - 1_000_000)).toEqual([0, 62_000, 122_000]);
   });
 
   test('a view changed while the tab is hidden sends nothing, and is fetched once the tab is back', async () => {

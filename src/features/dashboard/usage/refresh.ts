@@ -1,14 +1,14 @@
 /**
  * Refresh policy for the usage section.
  *
- * It reuses the quota page's scheduler (one interval, nothing while the tab is hidden, a
- * minimum gap before refreshing on return) and adds what a read-only stats feed needs:
- * identical requests are never in flight twice, a changed view replaces the stale request,
- * and transient failures (429, 5xx, network) back off exponentially and honor `Retry-After`.
+ * One interval, re-armed whenever a request starts, so an automatic refresh always comes a full
+ * minute after the last request (a person's refresh included) and no tick is ever skipped. Nothing
+ * is sent while the tab is hidden, identical requests are never in flight twice, a changed view
+ * replaces the stale request, and transient failures (429, 5xx, network) back off exponentially and
+ * honor `Retry-After`.
  */
 
 import {
-  createQuotaAutoRefreshScheduler,
   defaultIsHidden,
   defaultSubscribeVisibility,
   type QuotaAutoRefreshSchedulerOptions,
@@ -20,13 +20,13 @@ import type { ApiError } from '@/types';
 export const USAGE_REFRESH_INTERVAL_MS = 60_000;
 export const USAGE_BACKOFF_MAX_MS = 15 * 60_000;
 const RETRY_AFTER_MAX_MS = 60 * 60_000;
-/**
- * An automatic refresh (a timer tick, or the return to a hidden tab) never follows a request by
- * less than a minute. One second of slack keeps the regular cadence when a tick fires a moment
- * after the previous one did, and still blocks real overlaps: a refresh on return to the tab
- * and the timer's tick a second later.
- */
-const AUTOMATIC_MIN_GAP_MS = USAGE_REFRESH_INTERVAL_MS - 1_000;
+/** An automatic refresh (a timer tick, or the return to a hidden tab) never follows a request by less than this. */
+const AUTOMATIC_MIN_GAP_MS = USAGE_REFRESH_INTERVAL_MS;
+
+const defaultSetInterval = (callback: () => void, delay: number): unknown =>
+  globalThis.setInterval(callback, delay);
+const defaultClearInterval = (id: unknown) =>
+  globalThis.clearInterval(id as ReturnType<typeof globalThis.setInterval>);
 
 /**
  * Wait after the n-th failure in a row: 2 min, 4 min, 8 min ... capped at 15 min. A longer
@@ -81,6 +81,15 @@ export function createUsageRefresher(options: UsageRefresherOptions): UsageRefre
   let wantedWhileHidden = false;
   const isHidden = scheduler?.isHidden ?? defaultIsHidden;
   const subscribeVisibility = scheduler?.subscribeVisibility ?? defaultSubscribeVisibility;
+  const setTimer = scheduler?.setInterval ?? defaultSetInterval;
+  const clearTimer = scheduler?.clearInterval ?? defaultClearInterval;
+  let timerId: unknown = null;
+
+  // (Re)start the minute timer so its next tick is a full interval from now.
+  const arm = () => {
+    if (timerId !== null) clearTimer(timerId);
+    timerId = setTimer(() => automatic(), USAGE_REFRESH_INTERVAL_MS);
+  };
 
   // Every request starts here, whatever asked for it, so nothing is sent from a hidden tab.
   const start = () => {
@@ -104,6 +113,7 @@ export function createUsageRefresher(options: UsageRefresherOptions): UsageRefre
     const entry = { key, controller: new AbortController() };
     inflight = entry;
     lastStartAt = now();
+    arm();
     onStart?.();
     load(entry.controller.signal).then(
       () => {
@@ -127,22 +137,21 @@ export function createUsageRefresher(options: UsageRefresherOptions): UsageRefre
     );
   };
 
-  const automatic = () => {
+  function automatic() {
+    if (stopped || isHidden()) return;
     if (lastStartAt !== null && now() - lastStartAt < AUTOMATIC_MIN_GAP_MS) return;
     start();
-  };
+  }
 
-  const stopScheduler = createQuotaAutoRefreshScheduler(automatic, {
-    intervalMs: USAGE_REFRESH_INTERVAL_MS,
-    visibilityMinGapMs: USAGE_REFRESH_INTERVAL_MS,
-    now,
-    ...scheduler,
-  });
-  // The scheduler waits a minute after its last run before refreshing on return to the tab, but
-  // a view changed while the tab was hidden is wanted at once.
+  // On return to the tab: a view changed while hidden is wanted at once; otherwise refresh only
+  // when the last request is at least a minute old, so switching tabs never bursts.
   const stopVisibility = subscribeVisibility(() => {
-    if (wantedWhileHidden && !isHidden()) start();
+    if (stopped || isHidden()) return;
+    if (wantedWhileHidden) start();
+    else automatic();
   });
+  arm();
+  start();
 
   return {
     refresh: () => start(),
@@ -150,7 +159,8 @@ export function createUsageRefresher(options: UsageRefresherOptions): UsageRefre
     stop: () => {
       if (stopped) return;
       stopped = true;
-      stopScheduler();
+      if (timerId !== null) clearTimer(timerId);
+      timerId = null;
       stopVisibility();
       inflight?.controller.abort();
       inflight = null;
