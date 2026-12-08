@@ -26,6 +26,8 @@ import { bindQuotaClasses } from '../types';
 import { QUOTA_ADAPTERS, type QuotaCardState } from '../providers';
 import { isQuotaRefreshDisabled, type QuotaFileEntry } from '../logic';
 import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
+import { CodexRoutingSyncNotice } from '../providers/codex/CodexRoutingSyncNotice';
+import { useCodexRoutingSync } from '../providers/codex/useCodexRoutingSync';
 import bodyStyles from './QuotaBody.module.scss';
 import styles from './QuotaCard.module.scss';
 
@@ -79,6 +81,11 @@ export function QuotaCard(props: QuotaCardProps) {
     entry.type === 'claude' && status !== 'idle',
     !canRefresh || loading || resetting,
     quota,
+    onRoutingRefresh ?? onRefresh
+  );
+  const codexSync = useCodexRoutingSync(
+    file,
+    !canRefresh || loading || resetting,
     onRoutingRefresh ?? onRefresh
   );
   const iconSrc = getAuthFileIcon(entry.type, resolvedTheme);
@@ -164,6 +171,13 @@ export function QuotaCard(props: QuotaCardProps) {
             )}
           </>
         )}
+        {status !== 'idle' && (
+          <CodexRoutingSyncNotice
+            state={codexSync.state}
+            name={file.name}
+            className={quotaClasses.codexResetCreditsError}
+          />
+        )}
         {status === 'idle' ? (
           <button
             type="button"
@@ -248,11 +262,27 @@ export function QuotaCard(props: QuotaCardProps) {
               {t('codex_quota.reset_button')}
             </button>
           )}
+          {codexSync.canRetry && (
+            <button
+              type="button"
+              className={styles.actionPill}
+              onClick={() => void codexSync.retry()}
+              disabled={!canRefresh || loading || resetting || codexSync.busy}
+              title={t('codex_quota.sync_hint')}
+            >
+              <IconRefreshCw size={13} className={codexSync.busy ? styles.spinning : undefined} />
+              {t('codex_quota.sync_retry')}
+            </button>
+          )}
           <button
             type="button"
             className={styles.actionPill}
             onClick={onRefresh}
-            disabled={isQuotaRefreshDisabled(canRefresh, loading, resetting || claudeReset.busy)}
+            disabled={isQuotaRefreshDisabled(
+              canRefresh,
+              loading,
+              resetting || claudeReset.busy || codexSync.busy
+            )}
             title={t('auth_files.quota_refresh_hint')}
           >
             <IconRefreshCw size={13} className={loading ? styles.spinning : undefined} />

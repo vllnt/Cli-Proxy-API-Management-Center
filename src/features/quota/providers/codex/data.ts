@@ -14,7 +14,7 @@ import type {
   CodexQuotaWindow,
   CodexUsagePayload,
 } from '@/types';
-import { apiCallApi, getApiCallErrorMessage } from '@/services/api';
+import { apiCallApi, apiClient, getApiCallErrorMessage } from '@/services/api';
 import {
   CODEX_RATE_LIMIT_RESET_CREDITS_URL,
   CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL,
@@ -39,6 +39,7 @@ import {
 } from '@/utils/quota';
 import { normalizeAuthIndex } from '@/utils/authIndex';
 import type { QuotaProviderData } from '../types';
+import { syncCodexRouting } from './routingSync';
 
 const CODEX_OPTIONAL_REQUEST_TIMEOUT_MS = 8000;
 
@@ -515,7 +516,12 @@ const consumeCodexRateLimitResetCredit = async (
 };
 
 const resetCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQuotaData> => {
+  const session = apiClient.getConnectionRevision();
   await consumeCodexRateLimitResetCredit(file, t);
+  // The credit is spent from here on. The gateway still holds its own quota block until it is
+  // asked to re-check routing; that sync records its outcome and never rejects the reset.
+  if (apiClient.getConnectionRevision() !== session) throw new Error('session');
+  await syncCodexRouting(file);
   return fetchCodexQuota(file, t);
 };
 
