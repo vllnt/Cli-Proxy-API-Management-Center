@@ -10,7 +10,7 @@
  * - the parsed error body is kept on `data`
  */
 
-export type HttpResponseType = 'json' | 'text' | 'blob';
+export type HttpResponseType = 'json' | 'text' | 'blob' | 'arraybuffer' | 'stream';
 
 export interface HttpRequestConfig {
   /** Query parameters. `null`/`undefined` entries are skipped, arrays use `key[]`. */
@@ -18,7 +18,10 @@ export interface HttpRequestConfig {
   headers?: Record<string, string>;
   /** Request body: FormData/Blob/binary as-is, strings as text, anything else as JSON. */
   data?: unknown;
-  /** `json` (default) parses JSON and falls back to the raw text. */
+  /**
+   * `json` (default) parses JSON and falls back to the raw text. `stream` hands back the body
+   * stream of a successful response; failed responses of that type are read as a Blob.
+   */
   responseType?: HttpResponseType;
   /** Milliseconds; 0 or undefined disables the timeout. */
   timeout?: number;
@@ -122,7 +125,10 @@ const buildBody = (data: unknown, headers: Headers): BodyInit | undefined => {
 };
 
 const readBody = async (response: Response, responseType: HttpResponseType): Promise<unknown> => {
-  if (responseType === 'blob') return response.blob();
+  if (responseType === 'stream' && response.ok) return response.body;
+  if (responseType === 'blob' || responseType === 'stream') return response.blob();
+  // A failed binary read is parsed like any other error body so its message stays readable.
+  if (responseType === 'arraybuffer' && response.ok) return response.arrayBuffer();
   const text = await response.text();
   if (responseType === 'text' || !text) return text;
   try {

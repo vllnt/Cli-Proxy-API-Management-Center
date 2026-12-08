@@ -16,7 +16,8 @@ import {
 } from '@/features/quota/providers/codex/routingSync';
 import { useCodexRoutingSync } from '@/features/quota/providers/codex/useCodexRoutingSync';
 import { useQuotaActions } from '@/features/quota/hooks/useQuotaActions';
-import { useNotificationStore } from '@/stores';
+import { useNotificationStore, useQuotaStore } from '@/stores';
+import { getQuotaCacheKey } from '@/utils/quota/identity';
 import type { AuthFileItem } from '@/types';
 import { codexFixture, reconciled, stopCodexFixtures } from './helpers/codexReset';
 
@@ -47,6 +48,19 @@ async function confirmReset(file: AuthFileItem) {
     return null;
   };
   renderToStaticMarkup(createElement(Probe));
+  // The Reset picker offers the credits on screen; give it one to choose.
+  useQuotaStore.setState({
+    codexQuota: {
+      [getQuotaCacheKey(file)]: {
+        status: 'success',
+        windows: [],
+        rateLimitResetCreditsAvailableCount: 1,
+        rateLimitResetCredits: [
+          { id: 'credit-1', status: 'available', grantedAt: '', expiresAt: '2099-01-01T00:00:00Z' },
+        ],
+      },
+    },
+  });
   actions.resetQuota(file, QUOTA_ADAPTERS.codex);
   await useNotificationStore.getState().confirmation.options!.onConfirm();
   return useNotificationStore.getState().notifications;
@@ -107,7 +121,7 @@ describe('a redeemed credit is never reported as a failed reset (double-spend gu
     await h.usageEntered;
     h.respond(unavailable, 502);
     h.refreshStatus(502);
-    await expect(CODEX_CONFIG.resetQuota!(h.file, t)).rejects.toThrow();
+    await expect(CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1')).rejects.toThrow();
     h.refreshStatus(200);
     releaseOld();
     await oldRead;
@@ -128,7 +142,7 @@ describe('Reset and Retry sync are serialized per credential', () => {
     });
 
     const retry = syncCodexRouting(h.file);
-    const reset = CODEX_CONFIG.resetQuota!(h.file, t);
+    const reset = CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
     try {
       await h.redeemEntered;
     } finally {
@@ -164,7 +178,7 @@ describe('Retry sync only calls reconcile', () => {
   const retryAfterReset = async (id: string, answer: [unknown, number]) => {
     const h = codexFixture(id);
     h.respond(unavailable, 502);
-    await CODEX_CONFIG.resetQuota!(h.file, t);
+    await CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
     expect(inspectCodexRouting(h.file)).toBe('failed');
     const before = h.requests.length;
     h.respond({ ...(answer[0] as object), auth_index: h.file.auth_index }, answer[1]);

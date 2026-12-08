@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { apiClient } from '@/services/api/client';
-import { createOAuthAttempts } from '@/pages/oauthAttempts';
+import { createOAuthAttempts } from '@/features/oauth/oauthAttempts';
 
 // Use the real client with a deferred transport response.
 // Abandoned requests must not emit old server metadata or log out a new session.

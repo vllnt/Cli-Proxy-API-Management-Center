@@ -21,6 +21,7 @@ import {
   isGatewayCachedAnswer,
   runWithFreshQuotaReads,
 } from '@/services/api';
+import { isRecord } from '@/utils/helpers';
 import {
   CODEX_RATE_LIMIT_RESET_CREDITS_URL,
   CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL,
@@ -31,6 +32,7 @@ import {
   normalizePlanType,
   normalizeStringValue,
   normalizeCodexResetCreditsPayload,
+  selectableResetCredits,
   parseCodexUsagePayload,
   parseOffsetSecondsToMs,
   periodHoursFromSeconds,
@@ -317,7 +319,7 @@ export const normalizeCodexAccountCredits = (
   };
 };
 
-const buildCodexRequestHeader = (file: AuthFileItem): Record<string, string> => {
+export const buildCodexRequestHeader = (file: AuthFileItem): Record<string, string> => {
   const accountId = resolveCodexChatgptAccountId(file);
   const requestHeader: Record<string, string> = {
     ...CODEX_REQUEST_HEADERS,
@@ -512,8 +514,12 @@ const createCodexRedeemRequestId = (): string => {
 
 const consumeCodexRateLimitResetCredit = async (
   file: AuthFileItem,
-  t: TFunction
-): Promise<void> => {
+  t: TFunction,
+  creditId: string
+): Promise<string> => {
+  if (typeof creditId !== 'string' || !creditId.trim()) {
+    throw new Error(t('codex_quota.reset_not_confirmed'));
+  }
   const rawAuthIndex = file['auth_index'] ?? file.authIndex;
   const authIndex = normalizeAuthIndex(rawAuthIndex);
   if (!authIndex) {
@@ -528,6 +534,7 @@ const consumeCodexRateLimitResetCredit = async (
     url: CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL,
     header: requestHeader,
     data: JSON.stringify({
+      credit_id: creditId.trim(),
       redeem_request_id: createCodexRedeemRequestId(),
     }),
   });
@@ -535,27 +542,37 @@ const consumeCodexRateLimitResetCredit = async (
   if (result.statusCode < 200 || result.statusCode >= 300) {
     throw createStatusError(getApiCallErrorMessage(result), result.statusCode);
   }
+  const code = isRecord(result.body) ? result.body.code : undefined;
+  if (code !== 'reset' && code !== 'already_redeemed') {
+    throw new Error(t('codex_quota.reset_not_confirmed'));
+  }
+  return authIndex;
 };
 
-const resetCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQuotaData> => {
+const resetCodexQuota = async (
+  file: AuthFileItem,
+  t: TFunction,
+  creditId: string
+): Promise<CodexQuotaState> => {
   // The credit count on screen predates a redemption no read has counted yet; spending again
   // from it could spend a second credit for one click on a stale number.
   if (isCodexCreditsStale(file))
     throw new Error(t('codex_quota.credits_stale', { name: file.name }));
   const session = apiClient.getConnectionRevision();
-  await consumeCodexRateLimitResetCredit(file, t);
+  await consumeCodexRateLimitResetCredit(file, t, creditId);
   // The answer belongs to a connection that is gone; its state was dropped with it, and
   // recording the spend now would mark the replacement connection's credential instead.
   if (apiClient.getConnectionRevision() !== session) throw new Error('session');
   // The credit is spent from here on: record it before anything else can fail, so the stale
   // credit count on screen is never offered for another reset. The gateway still holds its own
   // quota block until it is asked to re-check routing; that sync records its outcome and never
-  // rejects the reset.
+  // rejects the reset. It clears the hold only when the provider reports headroom.
   noteCodexRedeemed(file);
   try {
     await syncCodexRouting(file, { afterRedemption: true });
     // The gateway's saved credit count predates the spend; ask for a new one.
-    return await runWithFreshQuotaReads(() => fetchCodexQuota(file, t));
+    const data = await runWithFreshQuotaReads(() => fetchCodexQuota(file, t));
+    return CODEX_CONFIG.buildSuccessState(data);
   } catch (error) {
     // Not a failed reset: the credit is gone and the quota simply could not be read back.
     throw new CodexResetRefreshError(
@@ -570,7 +587,9 @@ export const CODEX_CONFIG: QuotaProviderData<CodexQuotaState, CodexQuotaData> = 
   filterFn: (file) => isCodexFile(file) && !isDisabledAuthFile(file),
   fetchQuota: fetchCodexQuota,
   resetQuota: resetCodexQuota,
-  canResetQuota: (quota) => (quota.rateLimitResetCreditsAvailableCount ?? 0) > 0,
+  canResetQuota: (quota) =>
+    (quota.rateLimitResetCreditsAvailableCount ?? 0) > 0 &&
+    selectableResetCredits(quota.rateLimitResetCredits ?? []).length > 0,
   storeSelector: (state) => state.codexQuota,
   storeSetter: 'setCodexQuota',
   buildLoadingState: () => ({

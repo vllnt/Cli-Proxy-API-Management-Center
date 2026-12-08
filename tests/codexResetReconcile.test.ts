@@ -24,7 +24,7 @@ const fixture = codexFixture;
 
 test('a Codex reset asks the gateway to re-check routing before refreshing the quota', async () => {
   const h = fixture('codex-order');
-  await CODEX_CONFIG.resetQuota!(h.file, t);
+  await CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
   expect(h.calls).toEqual(['redeem', 'reconcile', 'usage']);
   expect(inspectCodexRouting(h.file)).toBe('synced');
 });
@@ -78,7 +78,7 @@ describe('every reconcile answer maps to one visible state', () => {
   ] as const)('%s', async (name, patch, status, expected) => {
     const h = fixture(`codex-state-${name.replace(/\W+/g, '-')}`);
     h.respond({ ...reconciled, auth_index: h.file.auth_index, ...patch }, status);
-    const data = await CODEX_CONFIG.resetQuota!(h.file, t);
+    const data = await CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
     // A sync outcome never hides or undoes the redemption: the quota is still refreshed.
     expect(h.calls).toEqual(['redeem', 'reconcile', 'usage']);
     expect((data as { windows: unknown[] }).windows).toHaveLength(1);
@@ -88,7 +88,7 @@ describe('every reconcile answer maps to one visible state', () => {
   test('a gateway error without a body is a sync failure, not a failed reset', async () => {
     const h = fixture('codex-state-no-body');
     h.reconcileResponse(async () => new Response(null, { status: 500 }));
-    await CODEX_CONFIG.resetQuota!(h.file, t);
+    await CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
     expect(inspectCodexRouting(h.file)).toBe('failed');
     expect(h.count('redeem')).toBe(1);
   });
@@ -108,7 +108,7 @@ describe('retrying the sync', () => {
         ],
       } as const;
       h.respond({ ...answers[from][0], auth_index: h.file.auth_index }, answers[from][1]);
-      await CODEX_CONFIG.resetQuota!(h.file, t);
+      await CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
       expect(inspectCodexRouting(h.file)).toBe(from);
 
       // Still failing: the state is kept and nothing else is sent.
@@ -142,7 +142,7 @@ describe('connection changes', () => {
   test('a replaced connection during redemption sends no reconcile and refreshes nothing', async () => {
     const h = fixture('codex-switch-redeem');
     const redeem = h.holdRedeem();
-    const pending = CODEX_CONFIG.resetQuota!(h.file, t);
+    const pending = CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
     await redeem.entered;
     h.switchConnection();
     redeem.release();
@@ -169,7 +169,7 @@ describe('connection changes', () => {
   test('recorded outcomes are dropped when the connection changes', async () => {
     const h = fixture('codex-switch-drop');
     h.respond({ error: 'usage read failed' }, 502);
-    await CODEX_CONFIG.resetQuota!(h.file, t);
+    await CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
     expect(inspectCodexRouting(h.file)).toBe('failed');
     h.switchConnection();
     expect(inspectCodexRouting(h.file)).toBeUndefined();
@@ -276,12 +276,11 @@ describe('page wiring and locales', () => {
       expect(source).toContain('<CodexRoutingSyncNotice');
       expect(source).toContain('codex_quota.sync_retry');
     }
-    for (const path of [
-      'src/features/quota/hooks/useQuotaActions.ts',
-      'src/features/authFiles/components/AuthFileQuotaSection.tsx',
-    ]) {
-      expect(read(path)).toContain('codexRoutingNotice(');
-    }
+    // Both surfaces reset through the shared hook, which reports the routing outcome.
+    expect(read('src/features/quota/hooks/useQuotaActions.ts')).toContain('codexRoutingNotice(');
+    const authFile = read('src/features/authFiles/components/AuthFileQuotaSection.tsx');
+    expect(authFile).toContain('useQuotaActions(');
+    expect(authFile).toContain('resetQuota(file, adapter)');
   });
 
   test('both surfaces withhold Reset while credits are stale or a sync runs, and say why', () => {
@@ -297,14 +296,10 @@ describe('page wiring and locales', () => {
   });
 
   test('a reset that failed after the credit was spent is reported as a warning, not a failure', () => {
-    for (const path of [
-      'src/features/quota/hooks/useQuotaActions.ts',
-      'src/features/authFiles/components/AuthFileQuotaSection.tsx',
-    ]) {
-      const source = read(path);
-      expect(source).toContain('codexResetFailureNotice(');
-      expect(source).not.toContain("t('codex_quota.reset_failed'");
-    }
+    // The auth-file card resets through the same hook (asserted above).
+    const source = read('src/features/quota/hooks/useQuotaActions.ts');
+    expect(source).toContain('codexResetFailureNotice(');
+    expect(source).not.toContain("t('codex_quota.reset_failed'");
   });
 
   test('the Codex retry refreshes the quota once instead of the wider routing reload', () => {

@@ -25,14 +25,10 @@ import { QUOTA_ADAPTERS, getQuotaSetter, type QuotaCardState } from '../provider
 import { enrichQuotaInBackground } from '../quotaEnrichment';
 import type { QuotaProviderType } from '../providers/types';
 
-interface BatchFetchResult {
+type BatchFetchResult = {
   name: string;
   cacheKey: string;
-  status: 'success' | 'error';
-  data?: unknown;
-  error?: string;
-  errorStatus?: number;
-}
+} & ({ status: 'success'; data: unknown } | { status: 'error'; errorState: QuotaCardState });
 
 export function useQuotaBatchLoader() {
   const { t } = useTranslation();
@@ -95,8 +91,7 @@ export function useQuotaBatchLoader() {
                     name: file.name,
                     cacheKey,
                     status: 'error',
-                    error: message,
-                    errorStatus: getStatusFromError(err),
+                    errorState: adapter.buildErrorState(message, getStatusFromError(err), err),
                   };
                 }
               })
@@ -129,21 +124,18 @@ export function useQuotaBatchLoader() {
                       preserveExisting &&
                       prev[result.cacheKey]?.status === 'success' &&
                       shouldKeepQuotaAfterFailure(
-                        result.errorStatus,
+                        result.errorState.errorStatus,
                         freshness.updatedAt[result.cacheKey],
                         Date.now()
                       )
                     ) {
                       freshness.markFailure(result.cacheKey, {
-                        status: result.errorStatus,
+                        status: result.errorState.errorStatus,
                         at: Date.now(),
                       });
                       return;
                     }
-                    nextState[result.cacheKey] = adapter.buildErrorState(
-                      result.error || t('common.unknown_error'),
-                      result.errorStatus
-                    );
+                    nextState[result.cacheKey] = result.errorState;
                     committedStates.set(result.cacheKey, nextState[result.cacheKey]);
                   },
                   result.name

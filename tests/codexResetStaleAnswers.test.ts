@@ -34,7 +34,7 @@ function canReset(file: AuthFileItem) {
 test('a credit count the gateway served from its cache cannot vouch for a spent credit', async () => {
   const h = codexFixture('stale-cached-count');
   h.gatewayCache('hit');
-  await CODEX_CONFIG.resetQuota!(h.file, t);
+  await CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
   expect(isCodexCreditsStale(h.file)).toBe(true);
   expect(canReset(h.file)).toBe(false);
 
@@ -50,7 +50,7 @@ test('a credit count the gateway served from its cache cannot vouch for a spent 
 
 test('the quota read right after a reset asks the gateway for a fresh answer', async () => {
   const h = codexFixture('stale-fresh-after-reset');
-  await CODEX_CONFIG.resetQuota!(h.file, t);
+  await CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
   expect(h.calls).toEqual(['redeem', 'reconcile', 'usage']);
   expect(h.readFreshness.length).toBeGreaterThan(0);
   expect(h.readFreshness.every((read) => read === 'fresh')).toBe(true);
@@ -59,7 +59,7 @@ test('the quota read right after a reset asks the gateway for a fresh answer', a
 test('a redemption answered after a connection change is not recorded on the replacement', async () => {
   const h = codexFixture('stale-switch-note');
   const redeem = h.holdRedeem();
-  const pending = CODEX_CONFIG.resetQuota!(h.file, t);
+  const pending = CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
   await redeem.entered;
   h.switchConnection();
   redeem.release();
@@ -86,7 +86,7 @@ test('a post-reset sync waiting behind an old one sends nothing to a replacement
   const unsubscribe = subscribeCodexRouting(() => {
     if (isCodexCreditsStale(h.file) && ++afterSpend === 2) queued.resolve();
   });
-  const reset = CODEX_CONFIG.resetQuota!(h.file, t);
+  const reset = CODEX_CONFIG.resetQuota!(h.file, t, 'credit-1');
   try {
     await queued.promise;
   } finally {

@@ -69,7 +69,7 @@ export function codexFixture(authIndex: string) {
         await redeemGate;
         return Response.json({
           status_code: redeemStatus,
-          body: redeemStatus === 200 ? {} : { error: 'no credit' },
+          body: redeemStatus === 200 ? { code: 'reset' } : { error: 'no credit' },
           header: {},
         });
       }
