@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { apiKeyId } from '@/services/api/apiKeyNames';
-import { obfuscatedStorage } from '@/services/storage/secureStorage';
+import { obfuscateData } from '@/utils/encryption';
 import {
   legacyApiKeyNameFingerprint,
   migrateLegacyApiKeyNames,
@@ -14,6 +14,10 @@ const KEY_A = 'fixture-key-alpha';
 const KEY_B = 'fixture-key-bravo';
 const KEY_C = 'fixture-key-charlie';
 const STORAGE = `api-key-names:v1:${BASE}`;
+
+/** Seeds what an earlier panel version left in this browser (synthetic fixtures). */
+const seedLegacy = (names: Record<string, string>) =>
+  values.set(STORAGE, obfuscateData(JSON.stringify(names)));
 
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 let values: Map<string, string>;
@@ -37,7 +41,7 @@ afterEach(() => {
 describe('browser-only names move to the server', () => {
   test('moves unnamed keys, drops superseded ones, keeps failures and unknown keys', async () => {
     const gone = legacyApiKeyNameFingerprint(BASE, 'fixture-key-removed');
-    obfuscatedStorage.setItem(STORAGE, {
+    seedLegacy({
       [legacyApiKeyNameFingerprint(BASE, KEY_A)]: 'Build box',
       [legacyApiKeyNameFingerprint(BASE, KEY_B)]: 'Old name',
       [legacyApiKeyNameFingerprint(BASE, KEY_C)]: 'Will fail',
@@ -71,7 +75,7 @@ describe('browser-only names move to the server', () => {
   });
 
   test('removes the browser entry once everything moved, and is a no-op without one', async () => {
-    obfuscatedStorage.setItem(STORAGE, { [legacyApiKeyNameFingerprint(BASE, KEY_A)]: 'Build box' });
+    seedLegacy({ [legacyApiKeyNameFingerprint(BASE, KEY_A)]: 'Build box' });
     expect(await migrateLegacyApiKeyNames(BASE, [KEY_A], {}, async () => {})).toBe(1);
     expect(values.has(STORAGE)).toBe(false);
     expect(
