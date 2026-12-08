@@ -108,7 +108,8 @@ export function InlineRename({
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     // Keys that belong to an input method (composition) must not save or cancel.
-    if (event.nativeEvent.isComposing) return;
+    // WebKit ends a composition with an Enter whose isComposing is false but keyCode is 229.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       void save();

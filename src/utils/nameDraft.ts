@@ -14,3 +14,19 @@ export function planNameEdit(
   if (name && !isValid(name)) return { kind: 'invalid' };
   return { kind: 'save', name };
 }
+
+/**
+ * The name a dialog draft is compared with. For the key the dialog opened, that is the name it
+ * showed (so a name loaded or set elsewhere meanwhile is never cleared unseen). For another key
+ * (added, or its value edited) an empty draft leaves any stored name alone, and a typed name is
+ * compared with the stored one.
+ */
+export function dialogBaseName(
+  id: string,
+  opened: { id: string | null; name: string },
+  draft: string,
+  stored: Record<string, string>
+): string {
+  if (id === opened.id) return opened.name;
+  return draft.trim() ? (stored[id] ?? '') : '';
+}

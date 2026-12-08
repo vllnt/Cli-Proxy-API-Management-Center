@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -7,7 +7,8 @@ import { useApiKeyNamesStore, useAuthStore, useNotificationStore } from '@/store
 import { copyToClipboard } from '@/utils/clipboard';
 import { makeClientId } from '@/types/visualConfig';
 import { generateSecureApiKey } from '@/utils/apiKey';
-import { planNameEdit } from '@/utils/nameDraft';
+import { dialogBaseName, planNameEdit } from '@/utils/nameDraft';
+import { migrateLegacyApiKeyNames } from '../../legacyApiKeyNames';
 import { isValidApiKeyCharset } from '@/utils/validation';
 import { ApiKeyRow } from './ApiKeyRow';
 import { ApiKeyStrengthMeter } from './ApiKeyStrengthMeter';
@@ -22,10 +23,15 @@ interface ApiKeysCardEditorProps {
 export const ApiKeysCardEditor = memo(function ApiKeysCardEditor(props: ApiKeysCardEditorProps) {
   const apiBase = useAuthStore((state) => state.apiBase);
   // A new server starts with a clean editor (no open dialog or half-typed key).
-  return <ScopedApiKeysCardEditor key={apiBase} {...props} />;
+  return <ScopedApiKeysCardEditor key={apiBase} {...props} apiBase={apiBase} />;
 });
 
-function ScopedApiKeysCardEditor({ value, disabled, onChange }: ApiKeysCardEditorProps) {
+function ScopedApiKeysCardEditor({
+  value,
+  disabled,
+  onChange,
+  apiBase,
+}: ApiKeysCardEditorProps & { apiBase: string }) {
   const names = useApiKeyNamesStore((state) => state.names);
   const loadNames = useApiKeyNamesStore((state) => state.load);
   const renameKey = useApiKeyNamesStore((state) => state.rename);
@@ -63,15 +69,35 @@ function ScopedApiKeysCardEditor({ value, disabled, onChange }: ApiKeysCardEdito
   const [inputValue, setInputValue] = useState('');
   const [formError, setFormError] = useState('');
   const [nameError, setNameError] = useState('');
+  // The key id and name the dialog showed when it opened: an empty field only clears a name
+  // the user actually saw.
+  const [opened, setOpened] = useState<{ id: string | null; name: string }>({ id: null, name: '' });
 
+  const [namesLoaded, setNamesLoaded] = useState(false);
   useEffect(() => {
-    loadNames().catch(() =>
-      showNotification(t('config_management.visual.api_keys.name_load_error'), 'error')
-    );
+    loadNames()
+      .then(() => setNamesLoaded(true))
+      .catch(() =>
+        showNotification(t('config_management.visual.api_keys.name_load_error'), 'error')
+      );
   }, [loadNames, showNotification, t]);
+
+  // Names saved by earlier versions only in this browser move to the server once.
+  const migrated = useRef(false);
+  useEffect(() => {
+    if (!namesLoaded || migrated.current || apiKeys.length === 0) return;
+    migrated.current = true;
+    void migrateLegacyApiKeyNames(
+      apiBase,
+      apiKeys,
+      useApiKeyNamesStore.getState().names,
+      renameKey
+    );
+  }, [namesLoaded, apiBase, apiKeys, renameKey]);
 
   const openAddModal = () => {
     setNameValue('');
+    setOpened({ id: null, name: '' });
     setEditingApiKeyId(null);
     setInputValue('');
     setFormError('');
@@ -81,7 +107,9 @@ function ScopedApiKeysCardEditor({ value, disabled, onChange }: ApiKeysCardEdito
 
   const openEditModal = (rowId: string) => {
     const editingIndex = renderApiKeyIds.findIndex((id) => id === rowId);
-    setNameValue(names[nameIds[editingIndex]] ?? '');
+    const openedName = names[nameIds[editingIndex]] ?? '';
+    setNameValue(openedName);
+    setOpened({ id: nameIds[editingIndex] ?? null, name: openedName });
     setEditingApiKeyId(rowId);
     setInputValue(apiKeys[editingIndex] ?? '');
     setFormError('');
@@ -125,7 +153,11 @@ function ScopedApiKeysCardEditor({ value, disabled, onChange }: ApiKeysCardEdito
     // The server accepts a name for a key that is not in the saved configuration yet, so the
     // name is stored now, under the id of the key as it will be saved.
     const id = apiKeyId(trimmed);
-    const plan = planNameEdit(nameValue, names[id] ?? '', isValidApiKeyName);
+    const plan = planNameEdit(
+      nameValue,
+      dialogBaseName(id, opened, nameValue, names),
+      isValidApiKeyName
+    );
     if (plan.kind === 'invalid') {
       setNameError(t('config_management.visual.api_keys.name_invalid'));
       return;

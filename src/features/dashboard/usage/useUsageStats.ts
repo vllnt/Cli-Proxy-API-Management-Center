@@ -148,9 +148,10 @@ export function useUsageStats(filters: UsageFilters, enabled: boolean) {
         const requestKey = usageRequestKey(filtersRef.current);
         // A snapshot from before a login switch or logout must not reach the new session.
         const revision = apiClient.getConnectionRevision();
+        const loadStartSeq = useUsageStatsStore.getState().renameSeq;
         const snapshot = await loadUsageSnapshot(filtersRef.current, signal);
         if (signal.aborted || apiClient.getConnectionRevision() !== revision) return;
-        useUsageStatsStore.getState().apply(snapshot, requestKey, Date.now());
+        useUsageStatsStore.getState().apply(snapshot, requestKey, Date.now(), loadStartSeq);
       },
       onError: (error, retryAt) => {
         const current = useUsageStatsStore.getState();

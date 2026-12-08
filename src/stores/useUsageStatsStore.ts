@@ -84,7 +84,14 @@ interface UsageStatsState {
   retryAt: number | null;
   options: UsageOptions;
   begin: () => void;
-  apply: (snapshot: UsageSnapshot, key: string, at: number) => void;
+  /**
+   * Renames made in this panel, newest first by sequence. A snapshot whose load started before a
+   * rename may still carry the old label, so the rename is applied on top of it.
+   */
+  renames: Record<string, { label: string; seq: number }>;
+  renameSeq: number;
+  /** `loadStartSeq` is `renameSeq` when the load started; omitted means "after every rename". */
+  apply: (snapshot: UsageSnapshot, key: string, at: number, loadStartSeq?: number) => void;
   fail: (failure: UsageFailure, retryAt: number | null) => void;
   markDisabled: (retryAt: number | null) => void;
   /** Shows a key under a new label right away, without asking the gateway again. */
@@ -101,16 +108,28 @@ const INITIAL = {
   failure: null,
   retryAt: null,
   options: EMPTY_OPTIONS,
+  renames: {},
+  renameSeq: 0,
 };
 
 export const useUsageStatsStore = create<UsageStatsState>((set) => ({
   ...INITIAL,
   begin: () => set({ loading: true }),
-  apply: (snapshot, key, at) =>
+  apply: (loaded, key, at, loadStartSeq) =>
     set((state) => {
+      const since = loadStartSeq ?? state.renameSeq;
+      // Renames newer than the load are not in its answer yet; older ones are, so forget them.
+      const renames = Object.fromEntries(
+        Object.entries(state.renames).filter(([, rename]) => rename.seq > since)
+      );
+      const snapshot = Object.entries(renames).reduce(
+        (current, [id, rename]) => relabelUsageSnapshot(current, id, rename.label),
+        loaded
+      );
       const { dimensions } = snapshot.summary;
       return {
         snapshot,
+        renames,
         snapshotKey: key,
         updatedAt: at,
         loading: false,
@@ -130,6 +149,8 @@ export const useUsageStatsStore = create<UsageStatsState>((set) => ({
     set({ loading: false, disabled: true, snapshot: null, snapshotKey: null, failure: null, retryAt }),
   relabelKey: (id, label) =>
     set((state) => ({
+      renameSeq: state.renameSeq + 1,
+      renames: { ...state.renames, [id]: { label, seq: state.renameSeq + 1 } },
       snapshot: state.snapshot && relabelUsageSnapshot(state.snapshot, id, label),
       options: state.options.keys.some((option) => option.id === id)
         ? { ...state.options, keys: mergeKeys(state.options.keys, [{ id, label }]) }
