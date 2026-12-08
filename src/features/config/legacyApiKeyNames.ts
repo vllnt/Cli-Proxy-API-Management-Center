@@ -1,8 +1,8 @@
 /**
  * One-time move of API key names that earlier panel versions kept only in this browser
  * (`api-key-names:v1:<apiBase>`, keyed by a per-server fingerprint of the key) to the server.
- * A name moves only when its key is in the list and the server has no name for it yet; moved
- * and superseded entries leave browser storage, unmatched ones stay for a later visit.
+ * A name moves only when its key is in the list and the server has no name for it yet. The
+ * browser entry is removed once every name in it has moved or is superseded.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
@@ -61,11 +61,14 @@ export async function migrateLegacyApiKeyNames(
       // Keep it for the next visit.
     }
   }
-  try {
-    if (Object.keys(remaining).length === 0) obfuscatedStorage.removeItem(STORAGE_PREFIX + apiBase);
-    else obfuscatedStorage.setItem(STORAGE_PREFIX + apiBase, remaining);
-  } catch {
-    // Storage unavailable: the server already has the names.
+  // Nothing is written back: the entry goes once every name in it has moved or is superseded,
+  // and a later visit skips names the server already has.
+  if (Object.keys(remaining).length === 0) {
+    try {
+      obfuscatedStorage.removeItem(STORAGE_PREFIX + apiBase);
+    } catch {
+      // Storage unavailable: the server already has the names.
+    }
   }
   return moved;
 }

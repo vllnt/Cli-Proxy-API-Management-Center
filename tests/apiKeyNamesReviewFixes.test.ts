@@ -55,9 +55,19 @@ describe('browser-only names move to the server', () => {
     );
     expect(moved).toBe(1);
     expect(calls).toEqual([[apiKeyId(KEY_A), 'Build box']]);
-    expect(
-      Object.keys(obfuscatedStorage.getItem<Record<string, string>>(STORAGE) ?? {}).sort()
-    ).toEqual([legacyApiKeyNameFingerprint(BASE, KEY_C), gone].sort());
+    // A failure and an unknown key are left, so the entry is kept as it was (never rewritten).
+    expect(values.has(STORAGE)).toBe(true);
+    // A later visit skips the names the server now has and retries only the failed one.
+    const retried: string[] = [];
+    await migrateLegacyApiKeyNames(
+      BASE,
+      [KEY_A, KEY_B, KEY_C],
+      { [apiKeyId(KEY_A)]: 'Build box', [apiKeyId(KEY_B)]: 'Server name' },
+      async (id) => {
+        retried.push(id);
+      }
+    );
+    expect(retried).toEqual([apiKeyId(KEY_C)]);
   });
 
   test('removes the browser entry once everything moved, and is a no-op without one', async () => {
