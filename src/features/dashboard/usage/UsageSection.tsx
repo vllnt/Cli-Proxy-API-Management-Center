@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useAuthStore, useUsageStatsStore } from '@/stores';
+import { useApiKeyNamesStore, useAuthStore, useUsageStatsStore } from '@/stores';
 import { downloadBlob } from '@/utils/download';
 import { leaderboardToCsv, timeseriesToCsv } from './csv';
 import {
@@ -49,6 +49,16 @@ export function UsageSection() {
     saveUsageThresholds(next);
   }, []);
 
+  const renameKey = useApiKeyNamesStore((state) => state.rename);
+  // Show the new name at once: the gateway's answers may be cached for a few seconds.
+  const onRenameKey = useCallback(
+    async (id: string, name: string) => {
+      const stored = await renameKey(id, name);
+      useUsageStatsStore.getState().relabelKey(id, stored);
+    },
+    [renameKey]
+  );
+
   const onExport = (kind: UsageExportKind) => {
     if (!snapshot) return;
     const csv =
@@ -78,6 +88,7 @@ export function UsageSection() {
         thresholds={thresholds}
         onThresholdsChange={onThresholdsChange}
         colorSlots={colorSlots}
+        onRenameKey={onRenameKey}
         onRefresh={refresh}
         onExport={onExport}
       />

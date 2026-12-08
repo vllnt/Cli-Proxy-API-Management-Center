@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next';
+import { InlineRename } from '@/components/ui/InlineRename';
 import type { UsageLeaderboard, UsageLeaderboardRow } from '@/services/api';
+import { isApiKeyId, isValidApiKeyName } from '@/services/api/apiKeyNames';
 import { evaluateUsageFlags, type UsageFlagReason, type UsageThresholds } from '../flags';
 import { formatFraction, formatUsd } from '../format';
 import { USAGE_COLOR_SLOTS } from '../stacking';
@@ -17,6 +19,8 @@ interface LeaderboardProps {
   /** The key whose breakdown is open. */
   openKey: string | null;
   onOpenKey: (id: string | null) => void;
+  /** Stores a new name for a key ('' removes it). Only keys that have a hash id can be renamed. */
+  onRenameKey: (id: string, name: string) => Promise<void>;
   colorSlots: Record<string, number>;
   onExport: () => void;
 }
@@ -76,6 +80,7 @@ function BoardRow({
   thresholds,
   open,
   onOpen,
+  onRename,
   swatchSlot,
   locale,
 }: {
@@ -84,6 +89,8 @@ function BoardRow({
   thresholds: UsageThresholds;
   open: boolean;
   onOpen: () => void;
+  /** Absent for rows that are not a named key (no key, unknown, other). */
+  onRename?: (name: string) => Promise<void>;
   swatchSlot: number | undefined;
   locale: string;
 }) {
@@ -91,28 +98,51 @@ function BoardRow({
   const name = keyDisplayName(row.id, row.label);
   const reasons = evaluateUsageFlags(row, thresholds, total);
   const share = Math.max(0, Math.min(1, row.shareTokens));
+  const keyButton = (
+    <button
+      type="button"
+      className={styles.keyButton}
+      aria-pressed={open}
+      aria-label={t('usage_stats.select_key', { key: name })}
+      onClick={onOpen}
+    >
+      <i
+        className={styles.swatch}
+        style={{
+          background:
+            swatchSlot === undefined
+              ? 'var(--usage-other)'
+              : `var(--usage-s${(swatchSlot % USAGE_COLOR_SLOTS) + 1})`,
+        }}
+        aria-hidden="true"
+      />
+      <span className={styles.keyName}>{name}</span>
+    </button>
+  );
   return (
     <tr className={`${open ? styles.rowOpen : ''} ${reasons.length > 0 ? styles.rowFlagged : ''}`}>
       <th scope="row" className={styles.keyCell}>
-        <button
-          type="button"
-          className={styles.keyButton}
-          aria-pressed={open}
-          aria-label={t('usage_stats.select_key', { key: name })}
-          onClick={onOpen}
-        >
-          <i
-            className={styles.swatch}
-            style={{
-              background:
-                swatchSlot === undefined
-                  ? 'var(--usage-other)'
-                  : `var(--usage-s${(swatchSlot % USAGE_COLOR_SLOTS) + 1})`,
+        {onRename ? (
+          <InlineRename
+            className={styles.renameKey}
+            value={row.label}
+            isValid={isValidApiKeyName}
+            onSave={onRename}
+            labels={{
+              rename: t('usage_stats.rename_key', { key: name }),
+              field: t('usage_stats.rename_field', { key: name }),
+              placeholder: t('usage_stats.rename_placeholder'),
+              save: t('common.save'),
+              cancel: t('common.cancel'),
+              invalid: t('usage_stats.rename_invalid'),
+              failed: t('usage_stats.rename_failed'),
             }}
-            aria-hidden="true"
-          />
-          <span className={styles.keyName}>{name}</span>
-        </button>
+          >
+            {keyButton}
+          </InlineRename>
+        ) : (
+          keyButton
+        )}
         {/* Narrow screens drop the Trend column and show it here instead. */}
         <span className={styles.mobileTrend}>
           <Trend changePct={row.changePct} />
@@ -146,6 +176,7 @@ export function Leaderboard({
   onThresholdsChange,
   openKey,
   onOpenKey,
+  onRenameKey,
   colorSlots,
   onExport,
 }: LeaderboardProps) {
@@ -201,6 +232,7 @@ export function Leaderboard({
                 thresholds={thresholds}
                 open={openKey === row.id}
                 onOpen={() => onOpenKey(openKey === row.id ? null : row.id)}
+                onRename={isApiKeyId(row.id) ? (name) => onRenameKey(row.id, name) : undefined}
                 swatchSlot={colorSlots[row.id]}
                 locale={i18n.language}
               />

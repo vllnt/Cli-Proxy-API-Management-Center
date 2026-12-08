@@ -945,6 +945,16 @@
     max-width: 104px;
   }
 
+  /* The rename pencil sits beside the key button. The button gives up that width, and the edit
+     form takes no more than the key column had, so the table neither grows nor shifts. */
+  .renameKey {
+    max-width: 104px;
+  }
+
+  .renameKey .keyButton {
+    max-width: 74px;
+  }
+
   .kpiCard {
     padding: $spacing-md;
   }

@@ -66,6 +66,7 @@ const props = (snapshot: UsageSnapshot | null, overrides: Partial<UsageViewProps
   thresholds: DEFAULT_USAGE_THRESHOLDS,
   onThresholdsChange: noop,
   colorSlots: snapshot ? assignColorSlots({}, snapshot.timeseries.series.map((series) => series.id)) : {},
+  onRenameKey: async () => {},
   onRefresh: noop,
   onExport: noop,
   ...overrides,

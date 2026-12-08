@@ -32,6 +32,8 @@ export interface UsageViewProps {
   thresholds: UsageThresholds;
   onThresholdsChange: (next: UsageThresholds) => void;
   colorSlots: Record<string, number>;
+  /** Stores a new name for a key ('' removes it) and shows it without a refresh. */
+  onRenameKey: (id: string, name: string) => Promise<void>;
   onRefresh: () => void;
   onExport: (kind: UsageExportKind) => void;
 }
@@ -143,6 +145,7 @@ export function UsageDashboardView(props: UsageViewProps) {
                 onThresholdsChange={props.onThresholdsChange}
                 openKey={drillKeyId}
                 onOpenKey={(focus) => change({ focus })}
+                onRenameKey={props.onRenameKey}
                 colorSlots={props.colorSlots}
                 onExport={() => props.onExport('leaderboard')}
               />

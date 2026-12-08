@@ -1,14 +1,16 @@
-import { memo, useId, useMemo, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
-import { useAuthStore, useNotificationStore } from '@/stores';
-import { apiKeyNameFingerprint, readApiKeyNames, saveApiKeyName } from '../../apiKeyNames';
+import { apiKeyId, isValidApiKeyName } from '@/services/api/apiKeyNames';
+import { useApiKeyNamesStore, useAuthStore, useNotificationStore } from '@/stores';
 import { copyToClipboard } from '@/utils/clipboard';
 import { makeClientId } from '@/types/visualConfig';
 import { generateSecureApiKey } from '@/utils/apiKey';
-import { maskApiKey } from '@/utils/format';
+import { dialogBaseName, planNameEdit } from '@/utils/nameDraft';
+import { migrateLegacyApiKeyNames } from '../../legacyApiKeyNames';
 import { isValidApiKeyCharset } from '@/utils/validation';
+import { ApiKeyRow } from './ApiKeyRow';
 import { ApiKeyStrengthMeter } from './ApiKeyStrengthMeter';
 import styles from './Blocks.module.scss';
 
@@ -20,6 +22,7 @@ interface ApiKeysCardEditorProps {
 
 export const ApiKeysCardEditor = memo(function ApiKeysCardEditor(props: ApiKeysCardEditorProps) {
   const apiBase = useAuthStore((state) => state.apiBase);
+  // A new server starts with a clean editor (no open dialog or half-typed key).
   return <ScopedApiKeysCardEditor key={apiBase} {...props} apiBase={apiBase} />;
 });
 
@@ -29,8 +32,11 @@ function ScopedApiKeysCardEditor({
   onChange,
   apiBase,
 }: ApiKeysCardEditorProps & { apiBase: string }) {
-  const [names, setNames] = useState(() => readApiKeyNames(apiBase));
+  const names = useApiKeyNamesStore((state) => state.names);
+  const loadNames = useApiKeyNamesStore((state) => state.load);
+  const renameKey = useApiKeyNamesStore((state) => state.rename);
   const [nameValue, setNameValue] = useState('');
+  const [saving, setSaving] = useState(false);
   const { t } = useTranslation();
   const showNotification = useNotificationStore((state) => state.showNotification);
   const apiKeys = useMemo(
@@ -41,10 +47,7 @@ function ScopedApiKeysCardEditor({
         .filter(Boolean),
     [value]
   );
-  const nameFingerprints = useMemo(
-    () => apiKeys.map((key) => apiKeyNameFingerprint(apiBase, key)),
-    [apiBase, apiKeys]
-  );
+  const nameIds = useMemo(() => apiKeys.map(apiKeyId), [apiKeys]);
   const [apiKeyIds, setApiKeyIds] = useState(() => apiKeys.map(() => makeClientId()));
   const renderApiKeyIds = useMemo(() => {
     if (apiKeyIds.length === apiKeys.length) return apiKeyIds;
@@ -58,51 +61,84 @@ function ScopedApiKeysCardEditor({
   const apiKeyInputId = useId();
   const nameInputId = useId();
   const nameHintId = `${nameInputId}-hint`;
+  const nameErrorId = `${nameInputId}-error`;
   const apiKeyHintId = `${apiKeyInputId}-hint`;
   const apiKeyErrorId = `${apiKeyInputId}-error`;
   const [modalOpen, setModalOpen] = useState(false);
   const [editingApiKeyId, setEditingApiKeyId] = useState<string | null>(null);
   const [inputValue, setInputValue] = useState('');
   const [formError, setFormError] = useState('');
+  const [nameError, setNameError] = useState('');
+  // The key id and name the dialog showed when it opened: an empty field only clears a name
+  // the user actually saw.
+  const [opened, setOpened] = useState<{ id: string | null; name: string }>({ id: null, name: '' });
+
+  const [namesLoaded, setNamesLoaded] = useState(false);
+  useEffect(() => {
+    loadNames()
+      .then(() => setNamesLoaded(true))
+      .catch(() =>
+        showNotification(t('config_management.visual.api_keys.name_load_error'), 'error')
+      );
+  }, [loadNames, showNotification, t]);
+
+  // Names saved by earlier versions only in this browser move to the server once.
+  const migrated = useRef(false);
+  useEffect(() => {
+    if (!namesLoaded || migrated.current || apiKeys.length === 0) return;
+    migrated.current = true;
+    void migrateLegacyApiKeyNames(
+      apiBase,
+      apiKeys,
+      useApiKeyNamesStore.getState().names,
+      renameKey
+    );
+  }, [namesLoaded, apiBase, apiKeys, renameKey]);
 
   const openAddModal = () => {
     setNameValue('');
+    setOpened({ id: null, name: '' });
     setEditingApiKeyId(null);
     setInputValue('');
     setFormError('');
+    setNameError('');
     setModalOpen(true);
   };
 
-  const openEditModal = (apiKeyId: string) => {
-    const editingIndex = renderApiKeyIds.findIndex((id) => id === apiKeyId);
-    const latestNames = readApiKeyNames(apiBase);
-    setNames(latestNames);
-    setNameValue(latestNames[nameFingerprints[editingIndex]] ?? '');
-    setEditingApiKeyId(apiKeyId);
+  const openEditModal = (rowId: string) => {
+    const editingIndex = renderApiKeyIds.findIndex((id) => id === rowId);
+    const openedName = names[nameIds[editingIndex]] ?? '';
+    setNameValue(openedName);
+    setOpened({ id: nameIds[editingIndex] ?? null, name: openedName });
+    setEditingApiKeyId(rowId);
     setInputValue(apiKeys[editingIndex] ?? '');
     setFormError('');
+    setNameError('');
     setModalOpen(true);
   };
 
   const closeModal = () => {
+    if (saving) return;
     setModalOpen(false);
     setInputValue('');
     setEditingApiKeyId(null);
     setFormError('');
+    setNameError('');
   };
 
   const updateApiKeys = (nextKeys: string[]) => {
     onChange(nextKeys.join('\n'));
   };
 
-  const handleDelete = (apiKeyId: string) => {
-    const index = renderApiKeyIds.findIndex((id) => id === apiKeyId);
+  const handleDelete = (rowId: string) => {
+    const index = renderApiKeyIds.findIndex((id) => id === rowId);
     if (index < 0) return;
-    setApiKeyIds(renderApiKeyIds.filter((id) => id !== apiKeyId));
+    setApiKeyIds(renderApiKeyIds.filter((id) => id !== rowId));
     updateApiKeys(apiKeys.filter((_, i) => i !== index));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     const trimmed = inputValue.trim();
     if (!trimmed) {
       setFormError(t('config_management.visual.api_keys.error_empty'));
@@ -112,6 +148,32 @@ function ScopedApiKeysCardEditor({
       setFormError(t('config_management.visual.api_keys.error_invalid'));
       return;
     }
+    setFormError('');
+
+    // The server accepts a name for a key that is not in the saved configuration yet, so the
+    // name is stored now, under the id of the key as it will be saved.
+    const id = apiKeyId(trimmed);
+    const plan = planNameEdit(
+      nameValue,
+      dialogBaseName(id, opened, nameValue, names),
+      isValidApiKeyName
+    );
+    if (plan.kind === 'invalid') {
+      setNameError(t('config_management.visual.api_keys.name_invalid'));
+      return;
+    }
+    setNameError('');
+    if (plan.kind === 'save') {
+      setSaving(true);
+      try {
+        await renameKey(id, plan.name);
+      } catch {
+        setNameError(t('config_management.visual.api_keys.name_save_error'));
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
 
     const editingIndex = editingApiKeyId
       ? renderApiKeyIds.findIndex((id) => id === editingApiKeyId)
@@ -120,12 +182,8 @@ function ScopedApiKeysCardEditor({
       editingApiKeyId === null
         ? [...apiKeys, trimmed]
         : apiKeys.map((key, idx) => (idx === editingIndex ? trimmed : key));
-    if (!saveApiKeyName(apiBase, trimmed, nameValue)) {
-      setFormError(t('config_management.visual.api_keys.name_save_error'));
-      return;
-    }
-    setNames(readApiKeyNames(apiBase));
-    // Retain old fingerprints: configuration edits can still be discarded or fail to save.
+    // The name of a replaced key stays on the server: the configuration edit can still be
+    // discarded or fail to save, and a name whose key is gone is ignored there.
     if (editingApiKeyId === null) {
       setApiKeyIds([...renderApiKeyIds, makeClientId()]);
     }
@@ -160,42 +218,19 @@ function ScopedApiKeysCardEditor({
       ) : (
         <div className="item-list" style={{ marginTop: 4 }}>
           {apiKeys.map((key, index) => (
-            <div key={renderApiKeyIds[index] ?? `${key}-${index}`} className="item-row">
-              <div className="item-meta">
-                <div className="pill">#{index + 1}</div>
-                <div className="item-title">
-                  {names[nameFingerprints[index]] ??
-                    t('config_management.visual.api_keys.input_label')}
-                </div>
-                <div className="item-subtitle">{maskApiKey(String(key || ''))}</div>
-              </div>
-              <div className="item-actions">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => handleCopy(key)}
-                  disabled={disabled}
-                >
-                  {t('common.copy')}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => openEditModal(renderApiKeyIds[index] ?? '')}
-                  disabled={disabled}
-                >
-                  {t('config_management.visual.common.edit')}
-                </Button>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => handleDelete(renderApiKeyIds[index] ?? '')}
-                  disabled={disabled}
-                >
-                  {t('config_management.visual.common.delete')}
-                </Button>
-              </div>
-            </div>
+            <ApiKeyRow
+              key={renderApiKeyIds[index] ?? `${key}-${index}`}
+              index={index}
+              apiKey={key}
+              name={names[nameIds[index]] ?? ''}
+              disabled={disabled}
+              onRename={async (name) => {
+                await renameKey(nameIds[index], name);
+              }}
+              onCopy={() => handleCopy(key)}
+              onEdit={() => openEditModal(renderApiKeyIds[index] ?? '')}
+              onDelete={() => handleDelete(renderApiKeyIds[index] ?? '')}
+            />
           ))}
         </div>
       )}
@@ -212,10 +247,10 @@ function ScopedApiKeysCardEditor({
         }
         footer={
           <>
-            <Button variant="secondary" onClick={closeModal} disabled={disabled}>
+            <Button variant="secondary" onClick={closeModal} disabled={disabled || saving}>
               {t('config_management.visual.common.cancel')}
             </Button>
-            <Button onClick={handleSave} disabled={disabled}>
+            <Button onClick={handleSave} disabled={disabled} loading={saving}>
               {editingApiKeyId !== null
                 ? t('config_management.visual.common.update')
                 : t('config_management.visual.common.add')}
@@ -231,12 +266,18 @@ function ScopedApiKeysCardEditor({
             value={nameValue}
             onChange={(event) => setNameValue(event.target.value)}
             placeholder={t('config_management.visual.api_keys.name_placeholder')}
-            aria-describedby={nameHintId}
+            aria-describedby={nameError ? `${nameErrorId} ${nameHintId}` : nameHintId}
+            aria-invalid={Boolean(nameError)}
             disabled={disabled}
           />
           <div id={nameHintId} className="hint">
             {t('config_management.visual.api_keys.name_hint')}
           </div>
+          {nameError && (
+            <div id={nameErrorId} className="error-box">
+              {nameError}
+            </div>
+          )}
         </div>
         <div className="form-group">
           <label htmlFor={apiKeyInputId}>
