@@ -1,8 +1,5 @@
 import { apiClient } from '@/services/api/client';
-import {
-  reconcileClaudeQuota,
-  type ClaudeQuotaReconciliation,
-} from '@/services/api/claudeQuotaReconcile';
+import { reconcileQuota, type QuotaReconciliation } from '@/services/api/quotaReconcile';
 import {
   AnthropicResetGrantError,
   anthropicResetGrantBlocker,
@@ -55,7 +52,7 @@ type Operation = {
 };
 interface Reconciliation {
   pending: boolean;
-  result?: ClaudeQuotaReconciliation;
+  result?: QuotaReconciliation;
 }
 type ResetGrantResult = {
   code: AnthropicResetSettledCode;
@@ -82,7 +79,7 @@ const defaultDependencies = {
   readStatus: readClaudeResetGrants,
   readOrganization: readClaudeOrganization,
   claim: claimClaudeResetGrant,
-  reconcile: reconcileClaudeQuota,
+  reconcile: reconcileQuota,
   now: () => Date.now(),
   requestId: generateResetGrantRequestId,
 };

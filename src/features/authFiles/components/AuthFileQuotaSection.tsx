@@ -17,6 +17,8 @@ import { IconRefreshCw } from '@/components/ui/icons';
 import { bindQuotaClasses } from '@/features/quota/types';
 import { QUOTA_ADAPTERS, type QuotaCardState } from '@/features/quota/providers';
 import { hasClaudeUsageData } from '@/features/quota/providers/claude/data';
+import { CodexRoutingSyncNotice } from '@/features/quota/providers/codex/CodexRoutingSyncNotice';
+import { useCodexRoutingSync } from '@/features/quota/providers/codex/useCodexRoutingSync';
 import styles from './AuthFileQuota.module.scss';
 
 /** Bind the auth-file host's compact styles to the quota rendering contract. */
@@ -119,7 +121,24 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
   // Idle state already renders a clickable "click to refresh" prompt; only offer the
   // explicit refresh button once quota has been requested so it can be refreshed again.
   const showRefreshQuotaAction = quotaStatus !== 'idle';
-  const showResetQuotaAction = quota !== undefined && Boolean(adapter.canResetQuota?.(quota));
+  const codexSync = useCodexRoutingSync(file, !canUseResetQuota, () => void refreshQuotaForFile());
+  const showResetQuotaAction =
+    quota !== undefined && Boolean(adapter.canResetQuota?.(quota)) && codexSync.canReset;
+  const syncRetryAction = codexSync.canRetry ? (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      className={styles.quotaResetCreditButton}
+      onClick={() => void codexSync.retry()}
+      disabled={!canUseResetQuota}
+      loading={codexSync.busy}
+      title={t('codex_quota.sync_hint')}
+    >
+      {!codexSync.busy && <IconRefreshCw size={14} />}
+      {t('codex_quota.sync_retry')}
+    </Button>
+  ) : undefined;
   const resetQuotaAction =
     adapter.resetQuota && showResetQuotaAction ? (
       <Button
@@ -130,7 +149,7 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
         onClick={() => {
           if (!isRuntimeOnlyAuthFile(file)) resetQuota(file, adapter);
         }}
-        disabled={!canUseResetQuota}
+        disabled={!canUseResetQuota || codexSync.busy}
         loading={resettingQuota}
         title={t('codex_quota.reset_button')}
         aria-label={t('codex_quota.reset_button')}
@@ -163,9 +182,16 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
         <div className={styles.quotaMessage}>{t(`${adapter.i18nPrefix}.idle`)}</div>
       ) : null}
       {retainedClaudeUsage && quota && <adapter.Body quota={quota} classes={compactQuotaClasses} />}
-      {(showRefreshQuotaAction || resetQuotaAction) && (
+      <CodexRoutingSyncNotice
+        state={codexSync.state}
+        creditsStale={codexSync.creditsStale}
+        name={file.name}
+        className={compactQuotaClasses.codexResetCreditsError}
+      />
+      {(showRefreshQuotaAction || resetQuotaAction || syncRetryAction) && (
         <div className={styles.quotaCardActions}>
           {resetQuotaAction}
+          {syncRetryAction}
           {showRefreshQuotaAction && (
             <Button
               type="button"

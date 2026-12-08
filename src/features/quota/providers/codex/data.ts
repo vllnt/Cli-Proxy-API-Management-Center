@@ -14,8 +14,13 @@ import type {
   CodexQuotaWindow,
   CodexUsagePayload,
 } from '@/types';
-import { apiCallApi, authFilesApi, getApiCallErrorMessage } from '@/services/api';
-import { guardConfigConnection } from '@/services/api/configValue';
+import {
+  apiCallApi,
+  apiClient,
+  getApiCallErrorMessage,
+  isGatewayCachedAnswer,
+  runWithFreshQuotaReads,
+} from '@/services/api';
 import { isRecord } from '@/utils/helpers';
 import {
   CODEX_RATE_LIMIT_RESET_CREDITS_URL,
@@ -42,6 +47,13 @@ import {
 } from '@/utils/quota';
 import { normalizeAuthIndex } from '@/utils/authIndex';
 import type { QuotaProviderData } from '../types';
+import {
+  beginCodexCreditsRead,
+  CodexResetRefreshError,
+  isCodexCreditsStale,
+  noteCodexRedeemed,
+  syncCodexRouting,
+} from './routingSync';
 
 const CODEX_OPTIONAL_REQUEST_TIMEOUT_MS = 8000;
 
@@ -50,6 +62,8 @@ type CodexResetCreditsData = {
   applicableAvailableCount: number | null;
   credits: CodexRateLimitResetCredit[];
   error: string;
+  /** The gateway answered from its saved copy, which may predate a redemption. */
+  cached?: boolean;
 };
 
 export type CodexQuotaData = {
@@ -405,6 +419,7 @@ const fetchCodexResetCredits = async (
       applicableAvailableCount: summary.applicableAvailableCount,
       credits: summary.credits,
       error: '',
+      cached: isGatewayCachedAnswer(result.header),
     };
   } catch (err: unknown) {
     return {
@@ -423,6 +438,7 @@ const fetchCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQ
     throw new Error(t('codex_quota.missing_auth_index'));
   }
 
+  const countedCredits = beginCodexCreditsRead(file);
   const planTypeFromFile = resolveCodexPlanType(file);
   const subscriptionActiveUntilFromFile = resolveCodexSubscriptionActiveUntil(file);
   const accountId = resolveCodexChatgptAccountId(file);
@@ -465,6 +481,12 @@ const fetchCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQ
   const planType = planTypeFromUsage ?? planTypeFromFile;
   const subscriptionActiveUntil = liveSubscriptionActiveUntil ?? subscriptionActiveUntilFromFile;
   const windows = buildCodexQuotaWindows(payload, t);
+  // A read without a credit count leaves the stale-credit flag alone: Reset stays withheld.
+  // So does a count the gateway served from its cache: a redemption does not clear that
+  // cache, so the saved count may still include the credit that was just spent.
+  const answeredFromCache =
+    isGatewayCachedAnswer(result.header) || resetCreditsData.cached === true;
+  if (rateLimitResetCreditsAvailableCount !== null && !answeredFromCache) countedCredits();
   return {
     planType,
     subscriptionActiveUntil,
@@ -532,27 +554,31 @@ const resetCodexQuota = async (
   t: TFunction,
   creditId: string
 ): Promise<CodexQuotaState> => {
-  const assertConnection = guardConfigConnection();
-  const authIndex = await consumeCodexRateLimitResetCredit(file, t, creditId);
+  // The credit count on screen predates a redemption no read has counted yet; spending again
+  // from it could spend a second credit for one click on a stale number.
+  if (isCodexCreditsStale(file))
+    throw new Error(t('codex_quota.credits_stale', { name: file.name }));
+  const session = apiClient.getConnectionRevision();
+  await consumeCodexRateLimitResetCredit(file, t, creditId);
+  // The answer belongs to a connection that is gone; its state was dropped with it, and
+  // recording the spend now would mark the replacement connection's credential instead.
+  if (apiClient.getConnectionRevision() !== session) throw new Error('session');
+  // The credit is spent from here on: record it before anything else can fail, so the stale
+  // credit count on screen is never offered for another reset. The gateway still holds its own
+  // quota block until it is asked to re-check routing; that sync records its outcome and never
+  // rejects the reset. It clears the hold only when the provider reports headroom.
+  noteCodexRedeemed(file);
   try {
-    // Never clear a different connection's cooldown after awaiting redemption.
-    assertConnection();
-    const result = await authFilesApi.resetCooldown(authIndex);
-    assertConnection();
-    if (result.status !== 'ok' || result.auth_index !== authIndex) {
-      throw new Error('Invalid cooldown reset response');
-    }
-  } catch {
-    // Redemption already succeeded: direct the operator to the existing clear action.
-    return CODEX_CONFIG.buildErrorState(t('codex_quota.reset_cooldown_failed'));
+    await syncCodexRouting(file, { afterRedemption: true });
+    // The gateway's saved credit count predates the spend; ask for a new one.
+    const data = await runWithFreshQuotaReads(() => fetchCodexQuota(file, t));
+    return CODEX_CONFIG.buildSuccessState(data);
+  } catch (error) {
+    // Not a failed reset: the credit is gone and the quota simply could not be read back.
+    throw new CodexResetRefreshError(
+      error instanceof Error ? error.message : t('common.unknown_error')
+    );
   }
-  try {
-    const data = await fetchCodexQuota(file, t);
-    if (!data.rateLimitResetCreditsError) return CODEX_CONFIG.buildSuccessState(data);
-  } catch {
-    // The credit was spent; only the read should be retried.
-  }
-  return CODEX_CONFIG.buildErrorState(t('codex_quota.reset_refresh_failed'));
 };
 
 export const CODEX_CONFIG: QuotaProviderData<CodexQuotaState, CodexQuotaData> = {

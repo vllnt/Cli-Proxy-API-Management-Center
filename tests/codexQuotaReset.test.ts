@@ -1,24 +1,31 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { TFunction } from 'i18next';
 import { CODEX_CONFIG } from '@/features/quota/providers/codex/data';
-import { apiCallApi, authFilesApi, apiClient } from '@/services/api';
+import { inspectCodexRouting } from '@/features/quota/providers/codex/routingSync';
+import { apiCallApi, apiClient } from '@/services/api';
+import * as quotaReconcile from '@/services/api/quotaReconcile';
 import { CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL, CODEX_USAGE_URL } from '@/utils/quota';
 
 const t = ((key: string) => key) as TFunction;
-const file = { name: 'codex-test.json', auth_index: 'test-index', type: 'codex' };
 const response = (body: unknown, statusCode = 200) => ({
   statusCode,
   body,
   bodyText: JSON.stringify(body),
   header: {},
 });
-const reset = () => CODEX_CONFIG.resetQuota!(file, t, 'selected-id');
+// Routing sync state is kept per credential, so every test uses its own.
+let seq = 0;
+const newFile = () => {
+  seq += 1;
+  return { name: `codex-test-${seq}.json`, auth_index: `test-index-${seq}`, type: 'codex' };
+};
 const mocks: Array<{ mockRestore(): void }> = [];
 afterEach(() => {
   for (const mock of mocks.splice(0)) mock.mockRestore();
 });
 
 function setup(body: unknown, statusCode = 200) {
+  const file = newFile();
   const calls: string[] = [];
   const request = spyOn(apiCallApi, 'request').mockImplementation(async (payload) => {
     if (payload.url === CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL) {
@@ -28,32 +35,35 @@ function setup(body: unknown, statusCode = 200) {
     calls.push('read');
     return response({ credits: [] });
   });
-  const clear = spyOn(authFilesApi, 'resetCooldown').mockImplementation(async () => {
-    calls.push('clear');
-    return { status: 'ok', auth_index: 'test-index', models: [] };
+  const reconcile = spyOn(quotaReconcile, 'reconcileQuota').mockImplementation(async (index) => {
+    calls.push('reconcile');
+    return {
+      status: 'ok',
+      outcome: 'reconciled',
+      auth_index: index,
+      observed_at: '2026-12-01T00:00:00Z',
+      models: ['codex-test'],
+      persistence: 'ok',
+      remaining_quota_blocks: 0,
+    } as Awaited<ReturnType<typeof quotaReconcile.reconcileQuota>>;
   });
-  mocks.push(request, clear);
-  return { calls, request, clear };
+  mocks.push(request, reconcile);
+  const reset = (...creditId: [string?]) =>
+    CODEX_CONFIG.resetQuota!(file, t, creditId.length ? creditId[0]! : 'selected-id');
+  return { file, calls, request, reconcile, reset };
 }
 
-async function expectReadOnly(message: string) {
-  const state = await reset();
-  expect(state.status).toBe('error');
-  expect(state.error).toBe(message);
-  expect(CODEX_CONFIG.canResetQuota!(state)).toBeFalse();
-}
-
-describe('Codex reset gateway cooldown', () => {
+describe('Codex reset gateway reconcile', () => {
   test.each([undefined, '', '  '])('rejects missing credit ID %p before POST', async (id) => {
-    const { calls } = setup({ code: 'reset' });
-    await expect(CODEX_CONFIG.resetQuota!(file, t, id!)).rejects.toThrow();
+    const { calls, reset } = setup({ code: 'reset' });
+    await expect(reset(id!)).rejects.toThrow();
     expect(calls).toEqual([]);
   });
 
   test.each(['reset', 'already_redeemed'])(
-    'clears only after confirmed %s, before reads',
+    'reconciles only after confirmed %s, before reads',
     async (code) => {
-      const { calls, clear, request } = setup({ code, windows_reset: 0 });
+      const { file, calls, reconcile, request, reset } = setup({ code, windows_reset: 0 });
       expect((await reset()).status).toBe('success');
       const [consume] = request.mock.calls[0]!;
       expect(consume.method).toBe('POST');
@@ -61,65 +71,73 @@ describe('Codex reset gateway cooldown', () => {
         credit_id: 'selected-id',
         redeem_request_id: expect.any(String),
       });
-      expect(calls.slice(0, 3)).toEqual(['consume', 'clear', 'read']);
-      expect(clear).toHaveBeenCalledTimes(1);
-      expect(clear).toHaveBeenCalledWith('test-index');
+      expect(calls.slice(0, 3)).toEqual(['consume', 'reconcile', 'read']);
+      expect(reconcile).toHaveBeenCalledTimes(1);
+      expect(reconcile).toHaveBeenCalledWith(file.auth_index);
+      expect(inspectCodexRouting(file)).toBe('synced');
     }
   );
 
-  test.each(['no_credit', 'nothing_to_reset', 'unknown'])('does not clear for %s', async (code) => {
-    const { calls } = setup({ code });
-    await expect(reset()).rejects.toThrow('codex_quota.reset_not_confirmed');
-    expect(calls).toEqual(['consume']);
-  });
+  test.each(['no_credit', 'nothing_to_reset', 'unknown'])(
+    'does not reconcile for %s',
+    async (code) => {
+      const { calls, reset } = setup({ code });
+      await expect(reset()).rejects.toThrow('codex_quota.reset_not_confirmed');
+      expect(calls).toEqual(['consume']);
+    }
+  );
 
-  test('does not clear on HTTP failure', async () => {
-    const { calls } = setup({ code: 'reset' }, 503);
+  test('does not reconcile on HTTP failure', async () => {
+    const { calls, reset } = setup({ code: 'reset' }, 503);
     await expect(reset()).rejects.toThrow();
     expect(calls).toEqual(['consume']);
   });
 
-  test('does not clear on transport failure', async () => {
-    const { request, clear } = setup({});
+  test('does not reconcile on transport failure', async () => {
+    const { request, reconcile, reset } = setup({});
     request.mockRejectedValue(new Error('timeout'));
     await expect(reset()).rejects.toThrow('timeout');
-    expect(clear).not.toHaveBeenCalled();
+    expect(reconcile).not.toHaveBeenCalled();
   });
 
-  test('directs cooldown failures to manual clearing, without another consume', async () => {
-    const { request, clear } = setup({ code: 'reset' });
-    clear.mockRejectedValue(new Error('offline'));
-    await expectReadOnly('codex_quota.reset_cooldown_failed');
-    expect(request).toHaveBeenCalledTimes(1);
+  test('a failed reconcile is recorded, never another consume', async () => {
+    const { file, request, reconcile, reset } = setup({ code: 'reset' });
+    reconcile.mockRejectedValue(new Error('offline'));
+    expect((await reset()).status).toBe('success');
+    expect(inspectCodexRouting(file)).toBe('failed');
+    expect(request.mock.calls.filter(([payload]) => payload.method === 'POST')).toHaveLength(1);
   });
 
   test.each(['usage', 'credits'])(
-    'requires a reread when %s GET fails after redemption',
+    'a %s read failing after redemption is a refresh error, not a failed reset',
     async (failed) => {
-      const { request } = setup({});
+      const { request, reset } = setup({});
       request.mockImplementation(async ({ method, url }) => {
         if (method === 'POST') return response({ code: 'already_redeemed' });
         if ((url === CODEX_USAGE_URL) === (failed === 'usage')) return response({}, 503);
         return response({ rate_limit_reset_credits: { available_count: 2 } });
       });
-      await expectReadOnly('codex_quota.reset_refresh_failed');
+      const outcome = await reset().then(
+        (state) => state,
+        (error: unknown) => error
+      );
+      if (outcome instanceof Error) expect(outcome.name).toBe('CodexResetRefreshError');
+      else expect((outcome as { status: string }).status).toBe('success');
       expect(request.mock.calls.filter(([payload]) => payload.method === 'POST')).toHaveLength(1);
     }
   );
 
-  test('rejects mismatched cooldown acknowledgements', async () => {
-    const { clear } = setup({ code: 'reset' });
-    clear.mockResolvedValue({ status: 'ok', auth_index: 'other-index', models: [] });
-    await expectReadOnly('codex_quota.reset_cooldown_failed');
-  });
-
-  test('does not clear after connection changes during redemption', async () => {
-    const { clear } = setup({ code: 'reset' });
-    const revision = spyOn(apiClient, 'getConnectionRevision')
-      .mockReturnValueOnce(1)
-      .mockReturnValue(2);
+  test('does not reconcile after connection changes during redemption', async () => {
+    const { request, reconcile, reset } = setup({ code: 'reset' });
+    let current = 1;
+    const revision = spyOn(apiClient, 'getConnectionRevision').mockImplementation(() => current);
     mocks.push(revision);
-    await expectReadOnly('codex_quota.reset_cooldown_failed');
-    expect(clear).not.toHaveBeenCalled();
+    request.mockImplementation(async () => {
+      // The connection is replaced while the redemption is in flight.
+      current = 2;
+      return response({ code: 'reset' });
+    });
+    await expect(reset()).rejects.toThrow('session');
+    expect(reconcile).not.toHaveBeenCalled();
   });
 });

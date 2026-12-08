@@ -86,6 +86,15 @@ const firstHeader = (header: Record<string, string[]>, name: string): string | u
 const CACHE_STATES: readonly QuotaCacheState[] = ['miss', 'hit', 'stale', 'negative'];
 
 /**
+ * True when the gateway answered from its saved copy instead of asking the provider. A saved
+ * answer can predate a change the page just made upstream, such as spending a reset credit.
+ */
+export const isGatewayCachedAnswer = (header: Record<string, string[]>): boolean => {
+  const state = firstHeader(header, 'x-cliproxy-cache');
+  return state !== undefined && state !== 'miss';
+};
+
+/**
  * The gateway saves quota answers and says so in these headers. Keep what they say so the
  * page can show when the data is from instead of an error while a provider is limiting.
  */
