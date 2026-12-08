@@ -83,11 +83,8 @@ export function QuotaCard(props: QuotaCardProps) {
     quota,
     onRoutingRefresh ?? onRefresh
   );
-  const codexSync = useCodexRoutingSync(
-    file,
-    !canRefresh || loading || resetting,
-    onRoutingRefresh ?? onRefresh
-  );
+  // A confirmed retry re-reads the quota once; it never needs the wider routing refresh.
+  const codexSync = useCodexRoutingSync(file, !canRefresh || loading || resetting, onRefresh);
   const iconSrc = getAuthFileIcon(entry.type, resolvedTheme);
   const typeLabel = getTypeLabel(t, entry.type);
   const errorMessage = resolveQuotaErrorMessage(
@@ -120,7 +117,8 @@ export function QuotaCard(props: QuotaCardProps) {
     status === 'success' &&
     Boolean(adapter.resetQuota) &&
     quota !== undefined &&
-    Boolean(adapter.canResetQuota?.(quota));
+    Boolean(adapter.canResetQuota?.(quota)) &&
+    codexSync.canReset;
 
   return (
     <article
@@ -174,6 +172,7 @@ export function QuotaCard(props: QuotaCardProps) {
         {status !== 'idle' && (
           <CodexRoutingSyncNotice
             state={codexSync.state}
+            creditsStale={codexSync.creditsStale}
             name={file.name}
             className={quotaClasses.codexResetCreditsError}
           />
@@ -255,7 +254,7 @@ export function QuotaCard(props: QuotaCardProps) {
               type="button"
               className={styles.actionPill}
               onClick={onReset}
-              disabled={!canRefresh || loading || resetting}
+              disabled={!canRefresh || loading || resetting || codexSync.busy}
               title={t('codex_quota.reset_button')}
             >
               <IconRefreshCw size={13} className={resetting ? styles.spinning : undefined} />

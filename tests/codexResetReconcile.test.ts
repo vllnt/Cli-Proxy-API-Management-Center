@@ -12,94 +12,15 @@ import {
   syncCodexRouting,
 } from '@/features/quota/providers/codex/routingSync';
 import { useCodexRoutingSync } from '@/features/quota/providers/codex/useCodexRoutingSync';
-import { apiClient } from '@/services/api/client';
-import type { AuthFileItem } from '@/types';
-import {
-  CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL,
-  CODEX_RATE_LIMIT_RESET_CREDITS_URL,
-  CODEX_USAGE_URL,
-} from '@/utils/quota';
+import { codexFixture, reconciled, stopCodexFixtures } from './helpers/codexReset';
 
 const t = ((key: string) => key) as TFunction;
-const servers: ReturnType<typeof Bun.serve>[] = [];
 beforeAll(async () => {
   await i18n.changeLanguage('en');
 });
-afterEach(() => {
-  servers.splice(0).forEach((server) => server.stop(true));
-  apiClient.setConfig({ apiBase: '', managementKey: '' });
-});
+afterEach(stopCodexFixtures);
 
-const reconciled = {
-  status: 'ok',
-  outcome: 'reconciled',
-  observed_at: '2026-12-01T00:00:00Z',
-  models: ['codex-test'],
-  persistence: 'ok',
-  remaining_quota_blocks: 0,
-};
-
-const usage = {
-  plan_type: 'plus',
-  rate_limit: {
-    allowed: true,
-    limit_reached: false,
-    primary_window: { used_percent: 0, limit_window_seconds: 18000, reset_after_seconds: 100 },
-  },
-};
-
-/** Only the management/provider HTTP boundary is synthetic; the real clients run. */
-function fixture(authIndex: string) {
-  const calls: string[] = [];
-  let reconcileResponse = async () => Response.json({ ...reconciled, auth_index: authIndex });
-  let redeemGate: Promise<unknown> = Promise.resolve();
-  const redeemEntered = Promise.withResolvers<void>();
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    async fetch(request) {
-      const path = new URL(request.url).pathname;
-      const body = (await request.json()) as Record<string, unknown>;
-      if (path === '/v8/management/routing/quota/reconcile') {
-        calls.push('reconcile');
-        expect(body).toEqual({ auth_index: authIndex });
-        return reconcileResponse();
-      }
-      expect(path).toBe('/v8/management/requests/api-call');
-      expect(body.authIndex).toBe(authIndex);
-      if (body.url === CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL) {
-        calls.push('redeem');
-        redeemEntered.resolve();
-        await redeemGate;
-      } else if (body.url === CODEX_USAGE_URL) calls.push('usage');
-      else if (body.url !== CODEX_RATE_LIMIT_RESET_CREDITS_URL) throw new Error('unexpected url');
-      const providerBody =
-        body.url === CODEX_USAGE_URL ? usage : { available_count: 0, credits: [] };
-      return Response.json({ status_code: 200, body: providerBody, header: {} });
-    },
-  });
-  servers.push(server);
-  apiClient.setConfig({ apiBase: server.url.origin, managementKey: 'synthetic-only' });
-  const file: AuthFileItem = { name: `${authIndex}.json`, type: 'codex', auth_index: authIndex };
-  return {
-    file,
-    calls,
-    count: (name: string) => calls.filter((call) => call === name).length,
-    respond: (body: unknown, status = 200) => {
-      reconcileResponse = async () => Response.json(body, { status });
-    },
-    reconcileResponse: (response: () => Promise<Response>) => {
-      reconcileResponse = response;
-    },
-    holdRedeem: () => {
-      const gate = Promise.withResolvers<void>();
-      redeemGate = gate.promise;
-      return { entered: redeemEntered.promise, release: gate.resolve };
-    },
-    switchConnection: () =>
-      apiClient.setConfig({ apiBase: server.url.origin, managementKey: 'replacement-only' }),
-  };
-}
+const fixture = codexFixture;
 
 test('a Codex reset asks the gateway to re-check routing before refreshing the quota', async () => {
   const h = fixture('codex-order');
@@ -117,6 +38,35 @@ describe('every reconcile answer maps to one visible state', () => {
     [
       'routing restored but not saved',
       { status: 'partial', runtime_applied: true, persistence: 'failed' },
+      503,
+      'persistence',
+    ],
+    [
+      'not saved and still blocked',
+      {
+        status: 'partial',
+        runtime_applied: true,
+        persistence: 'failed',
+        outcome: 'blocked',
+        remaining_quota_blocks: 1,
+      },
+      503,
+      'pending_persistence',
+    ],
+    [
+      'not saved and partly cleared',
+      {
+        status: 'partial',
+        runtime_applied: true,
+        persistence: 'failed',
+        remaining_quota_blocks: 2,
+      },
+      503,
+      'pending_persistence',
+    ],
+    [
+      'not saved, nothing to change',
+      { status: 'partial', runtime_applied: true, persistence: 'failed', outcome: 'unchanged' },
       503,
       'persistence',
     ],
@@ -178,7 +128,7 @@ describe('retrying the sync', () => {
     const second = syncCodexRouting(h.file);
     answer.resolve(Response.json({ ...reconciled, auth_index: h.file.auth_index }));
     expect(await first).toBe('synced');
-    expect(await second).toBeUndefined();
+    expect(await second).toBe('synced');
     expect(h.count('reconcile')).toBe(1);
   });
 
@@ -250,6 +200,7 @@ describe('what the user is told', () => {
   test.each([
     ['pending', 'still blocks this credential'],
     ['persistence', 'could not be saved'],
+    ['pending_persistence', 'still blocks this credential'],
     ['failed', 'could not re-check routing'],
   ] as const)('the card explains the %s state and says no credit is spent', (state, phrase) => {
     const html = renderToStaticMarkup(
@@ -259,6 +210,16 @@ describe('what the user is told', () => {
     expect(html).toContain('codex-a.json');
     expect(html).toContain(phrase);
     expect(html).toContain('no reset credit is spent');
+  });
+
+  test('a partial answer that is still blocked says so and never claims routing was restored', () => {
+    const html = (state: 'persistence' | 'pending_persistence') =>
+      renderToStaticMarkup(
+        createElement(CodexRoutingSyncNotice, { state, name: 'a', className: 'notice' })
+      );
+    expect(html('pending_persistence')).toContain('could not be saved');
+    expect(html('pending_persistence')).not.toMatch(/routing restored/i);
+    expect(html('persistence')).toMatch(/routing restored/i);
   });
 
   test('nothing is shown when synced or when no reset happened', () => {
@@ -323,6 +284,34 @@ describe('page wiring and locales', () => {
     }
   });
 
+  test('both surfaces withhold Reset while credits are stale or a sync runs, and say why', () => {
+    for (const path of [
+      'src/features/quota/components/QuotaCard.tsx',
+      'src/features/authFiles/components/AuthFileQuotaSection.tsx',
+    ]) {
+      const source = read(path);
+      expect(source).toContain('codexSync.canReset');
+      expect(source).toContain('codexSync.busy');
+      expect(source).toContain('creditsStale={codexSync.creditsStale}');
+    }
+  });
+
+  test('a reset that failed after the credit was spent is reported as a warning, not a failure', () => {
+    for (const path of [
+      'src/features/quota/hooks/useQuotaActions.ts',
+      'src/features/authFiles/components/AuthFileQuotaSection.tsx',
+    ]) {
+      const source = read(path);
+      expect(source).toContain('codexResetFailureNotice(');
+      expect(source).not.toContain("t('codex_quota.reset_failed'");
+    }
+  });
+
+  test('the Codex retry refreshes the quota once instead of the wider routing reload', () => {
+    const source = read('src/features/quota/components/QuotaCard.tsx');
+    expect(source).toMatch(/useCodexRoutingSync\(file, [^)]*, onRefresh\)/);
+  });
+
   test('the retry hook can only sync; it has no path to redemption', () => {
     const source = read('src/features/quota/providers/codex/useCodexRoutingSync.ts');
     expect(source).toContain('syncCodexRouting(');
@@ -334,11 +323,15 @@ describe('page wiring and locales', () => {
     for (const key of [
       'routing_pending',
       'routing_persistence',
+      'routing_pending_persistence',
       'routing_failed',
       'sync_success',
+      'reset_refresh_failed',
+      'credits_stale',
     ]) {
       expect(codex[key]).toContain('{{name}}');
     }
+    expect(codex.reset_refresh_failed).toContain('{{message}}');
     for (const key of ['sync_retry', 'sync_hint']) expect(codex[key].length).toBeGreaterThan(0);
   });
 });

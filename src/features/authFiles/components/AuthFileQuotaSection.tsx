@@ -16,6 +16,7 @@ import { bindQuotaClasses } from '@/features/quota/types';
 import { QUOTA_ADAPTERS, type QuotaCardState } from '@/features/quota/providers';
 import { CodexRoutingSyncNotice } from '@/features/quota/providers/codex/CodexRoutingSyncNotice';
 import {
+  codexResetFailureNotice,
   codexRoutingNotice,
   inspectCodexRouting,
 } from '@/features/quota/providers/codex/routingSync';
@@ -146,9 +147,9 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
             showNotification(notice.message, notice.type);
           });
         } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : t('common.unknown_error');
           commitIfQuotaCacheCurrent(cacheGeneration, () => {
-            showNotification(t('codex_quota.reset_failed', { name: file.name, message }), 'error');
+            const notice = codexResetFailureNotice(err, file.name, t);
+            showNotification(notice.message, notice.type);
           });
         } finally {
           setResettingQuota(false);
@@ -172,7 +173,8 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
   const canRefreshQuota = !disableControls && !file.disabled && !resettingQuota;
   const canUseResetQuota = canRefreshQuota && quotaStatus !== 'loading';
   const codexSync = useCodexRoutingSync(file, !canUseResetQuota, () => void refreshQuotaForFile());
-  const showResetQuotaAction = quota !== undefined && Boolean(adapter.canResetQuota?.(quota));
+  const showResetQuotaAction =
+    quota !== undefined && Boolean(adapter.canResetQuota?.(quota)) && codexSync.canReset;
   const syncRetryAction = codexSync.canRetry ? (
     <Button
       type="button"
@@ -196,7 +198,7 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
         size="sm"
         className={styles.quotaResetCreditButton}
         onClick={() => resetQuotaForFile()}
-        disabled={!canUseResetQuota}
+        disabled={!canUseResetQuota || codexSync.busy}
         loading={resettingQuota}
         title={t('codex_quota.reset_button')}
         aria-label={t('codex_quota.reset_button')}
@@ -237,6 +239,7 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
       )}
       <CodexRoutingSyncNotice
         state={codexSync.state}
+        creditsStale={codexSync.creditsStale}
         name={file.name}
         className={compactQuotaClasses.codexResetCreditsError}
       />

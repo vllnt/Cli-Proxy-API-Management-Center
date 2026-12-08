@@ -19,7 +19,11 @@ import { getStatusFromError } from '@/utils/quota';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { enrichQuotaInBackground } from '../quotaEnrichment';
 import { getQuotaMap, getQuotaSetter, type QuotaAdapter, type QuotaCardState } from '../providers';
-import { codexRoutingNotice, inspectCodexRouting } from '../providers/codex/routingSync';
+import {
+  codexResetFailureNotice,
+  codexRoutingNotice,
+  inspectCodexRouting,
+} from '../providers/codex/routingSync';
 
 const getQuotaState = (adapter: QuotaAdapter, file: AuthFileItem): QuotaCardState | undefined =>
   getQuotaMap(adapter)[getQuotaCacheKey(file)];
@@ -110,12 +114,9 @@ export function useQuotaActions(disableControls: boolean) {
               showNotification(notice.message, notice.type);
             });
           } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : t('common.unknown_error');
             commitIfQuotaCacheCurrent(cacheGeneration, () => {
-              showNotification(
-                t('codex_quota.reset_failed', { name: file.name, message }),
-                'error'
-              );
+              const notice = codexResetFailureNotice(err, file.name, t);
+              showNotification(notice.message, notice.type);
             });
           } finally {
             setResettingQuotaName((current) => (current === cacheKey ? null : current));
