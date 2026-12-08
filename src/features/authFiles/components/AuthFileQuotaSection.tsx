@@ -14,6 +14,13 @@ import { Button } from '@/components/ui/Button';
 import { IconRefreshCw } from '@/components/ui/icons';
 import { bindQuotaClasses } from '@/features/quota/types';
 import { QUOTA_ADAPTERS, type QuotaCardState } from '@/features/quota/providers';
+import { CodexRoutingSyncNotice } from '@/features/quota/providers/codex/CodexRoutingSyncNotice';
+import {
+  codexResetFailureNotice,
+  codexRoutingNotice,
+  inspectCodexRouting,
+} from '@/features/quota/providers/codex/routingSync';
+import { useCodexRoutingSync } from '@/features/quota/providers/codex/useCodexRoutingSync';
 import styles from './AuthFileQuota.module.scss';
 
 /** 认证文件卡片外衣：紧凑额度样式绑定成类型化契约（缺键在模块初始化即抛）。 */
@@ -131,12 +138,18 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
               ...prev,
               [cacheKey]: adapter.buildSuccessState(data),
             }));
-            showNotification(t('codex_quota.reset_success', { name: file.name }), 'success');
+            const notice = codexRoutingNotice(
+              inspectCodexRouting(file),
+              file.name,
+              t,
+              'codex_quota.reset_success'
+            );
+            showNotification(notice.message, notice.type);
           });
         } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : t('common.unknown_error');
           commitIfQuotaCacheCurrent(cacheGeneration, () => {
-            showNotification(t('codex_quota.reset_failed', { name: file.name, message }), 'error');
+            const notice = codexResetFailureNotice(err, file.name, t);
+            showNotification(notice.message, notice.type);
           });
         } finally {
           setResettingQuota(false);
@@ -159,7 +172,24 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
   const quotaStatus = quota?.status ?? 'idle';
   const canRefreshQuota = !disableControls && !file.disabled && !resettingQuota;
   const canUseResetQuota = canRefreshQuota && quotaStatus !== 'loading';
-  const showResetQuotaAction = quota !== undefined && Boolean(adapter.canResetQuota?.(quota));
+  const codexSync = useCodexRoutingSync(file, !canUseResetQuota, () => void refreshQuotaForFile());
+  const showResetQuotaAction =
+    quota !== undefined && Boolean(adapter.canResetQuota?.(quota)) && codexSync.canReset;
+  const syncRetryAction = codexSync.canRetry ? (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      className={styles.quotaResetCreditButton}
+      onClick={() => void codexSync.retry()}
+      disabled={!canUseResetQuota}
+      loading={codexSync.busy}
+      title={t('codex_quota.sync_hint')}
+    >
+      {!codexSync.busy && <IconRefreshCw size={14} />}
+      {t('codex_quota.sync_retry')}
+    </Button>
+  ) : undefined;
   const resetQuotaAction =
     adapter.resetQuota && showResetQuotaAction ? (
       <Button
@@ -168,7 +198,7 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
         size="sm"
         className={styles.quotaResetCreditButton}
         onClick={() => resetQuotaForFile()}
-        disabled={!canUseResetQuota}
+        disabled={!canUseResetQuota || codexSync.busy}
         loading={resettingQuota}
         title={t('codex_quota.reset_button')}
         aria-label={t('codex_quota.reset_button')}
@@ -207,9 +237,16 @@ export function AuthFileQuotaSection(props: AuthFileQuotaSectionProps) {
       ) : (
         <div className={styles.quotaMessage}>{t(`${adapter.i18nPrefix}.idle`)}</div>
       )}
-      {quotaStatus !== 'idle' && (resetQuotaAction || quotaType === 'devin') && (
+      <CodexRoutingSyncNotice
+        state={codexSync.state}
+        creditsStale={codexSync.creditsStale}
+        name={file.name}
+        className={compactQuotaClasses.codexResetCreditsError}
+      />
+      {quotaStatus !== 'idle' && (resetQuotaAction || syncRetryAction || quotaType === 'devin') && (
         <div className={styles.quotaCardActions}>
           {resetQuotaAction}
+          {syncRetryAction}
           {quotaType === 'devin' && (
             <Button
               type="button"
