@@ -5,7 +5,7 @@ import {
 } from '../src/features/quota/providers/claude/resetGrantOperations';
 import { parseAnthropicResetGrantStatus } from '../src/services/api/claudeResetGrants';
 import { apiClient } from '../src/services/api/client';
-import { reconcileClaudeQuota } from '../src/services/api/claudeQuotaReconcile';
+import { reconcileQuota as reconcileClaudeQuota } from '../src/services/api/quotaReconcile';
 
 const servers: ReturnType<typeof Bun.serve>[] = [];
 const organization = crypto.randomUUID();

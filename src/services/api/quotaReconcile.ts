@@ -1,18 +1,14 @@
 import { isRecord } from '@/utils/helpers';
 import { apiClient } from './client';
 
-export interface ClaudeQuotaReconciliation {
+export interface QuotaReconciliation {
   outcome: 'reconciled' | 'unchanged' | 'blocked';
   observedAt: string;
   persistence: 'ok' | 'failed';
   remainingQuotaBlocks: number;
 }
 
-function parseResult(
-  value: unknown,
-  authIndex: string,
-  partial: boolean
-): ClaudeQuotaReconciliation {
+function parseResult(value: unknown, authIndex: string, partial: boolean): QuotaReconciliation {
   if (
     !isRecord(value) ||
     value.auth_index !== authIndex ||
@@ -44,7 +40,7 @@ function parseResult(
 }
 
 /** A fixed, non-spending management operation; provider evidence stays on the backend. */
-export async function reconcileClaudeQuota(authIndex: string): Promise<ClaudeQuotaReconciliation> {
+export async function reconcileQuota(authIndex: string): Promise<QuotaReconciliation> {
   let response: unknown;
   let partial = false;
   try {

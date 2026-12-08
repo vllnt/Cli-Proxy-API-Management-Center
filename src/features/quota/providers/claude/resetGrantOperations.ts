@@ -1,8 +1,5 @@
 import { apiClient } from '@/services/api/client';
-import {
-  reconcileClaudeQuota,
-  type ClaudeQuotaReconciliation,
-} from '@/services/api/claudeQuotaReconcile';
+import { reconcileQuota, type QuotaReconciliation } from '@/services/api/quotaReconcile';
 import {
   anthropicResetGrantBlocker,
   claimClaudeResetGrant,
@@ -21,7 +18,7 @@ type Operation = {
 };
 interface Reconciliation {
   pending: boolean;
-  result?: ClaudeQuotaReconciliation;
+  result?: QuotaReconciliation;
 }
 
 /** Redemption and routing recovery are separate claims, including already-used answers. */
@@ -43,7 +40,7 @@ const defaultDependencies = {
   readStatus: readClaudeResetGrants,
   readOrganization: readClaudeOrganization,
   claim: claimClaudeResetGrant,
-  reconcile: reconcileClaudeQuota,
+  reconcile: reconcileQuota,
   now: () => Date.now(),
   requestId: () => crypto.randomUUID() as string,
 };
