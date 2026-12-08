@@ -121,6 +121,8 @@ export function syncCodexRouting(
 
   const run = (async () => {
     if (running) await running.then(undefined, () => undefined);
+    // The connection may have changed while waiting; never send this to its replacement.
+    if (apiClient.getConnectionRevision() !== session) throw new Error('session');
     let next: CodexRoutingSync;
     try {
       next = classify(await reconcileQuota(id.authIndex));

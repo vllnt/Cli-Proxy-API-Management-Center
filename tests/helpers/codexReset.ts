@@ -44,6 +44,8 @@ export function codexFixture(authIndex: string) {
   let usageGate: Promise<unknown> | null = null;
   let refreshStatus = 200;
   let redeemStatus = 200;
+  let readCacheHeader: Record<string, string[]> = {};
+  const readFreshness: string[] = [];
   const redeemEntered = Promise.withResolvers<void>();
   const usageEntered = Promise.withResolvers<void>();
   const server = Bun.serve({
@@ -76,6 +78,8 @@ export function codexFixture(authIndex: string) {
         throw new Error('unexpected url');
       }
       requests.push(isUsage ? 'usage' : 'credits');
+      const sent = (body.header ?? {}) as Record<string, string>;
+      readFreshness.push(sent['Cache-Control'] === 'no-cache' ? 'fresh' : 'any');
       if (isUsage) {
         calls.push('usage');
         usageEntered.resolve();
@@ -91,7 +95,7 @@ export function codexFixture(authIndex: string) {
               ? usage
               : { available_count: 0, credits: [] }
             : { error: 'unavailable' },
-        header: {},
+        header: readCacheHeader,
       });
     },
   });
@@ -102,6 +106,8 @@ export function codexFixture(authIndex: string) {
     file,
     calls,
     requests,
+    /** Per usage/credit read: 'fresh' when it asked the gateway to skip its cache. */
+    readFreshness,
     redeemEntered: redeemEntered.promise,
     usageEntered: usageEntered.promise,
     count: (name: string) => calls.filter((call) => call === name).length,
@@ -123,6 +129,13 @@ export function codexFixture(authIndex: string) {
       const gate = Promise.withResolvers<void>();
       redeemGate = gate.promise;
       return { entered: redeemEntered.promise, release: gate.resolve };
+    },
+    /** Usage and credit reads say the gateway answered from its cache (hit/stale) or not (miss). */
+    gatewayCache: (state: 'miss' | 'hit' | 'stale', ageSeconds = 5) => {
+      readCacheHeader = {
+        'X-Cliproxy-Cache': [state],
+        'X-Cliproxy-Cache-Age': [String(state === 'miss' ? 0 : ageSeconds)],
+      };
     },
     /** Holds only the next usage read. */
     holdUsage: () => {
