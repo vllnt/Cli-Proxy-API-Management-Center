@@ -6,6 +6,7 @@ export * from './usageStats';
 export * from './config';
 export * from './configFile';
 export * from './apiKeys';
+export * from './apiKeyNames';
 export * from './providers';
 export * from './authFiles';
 export * from './oauth';
