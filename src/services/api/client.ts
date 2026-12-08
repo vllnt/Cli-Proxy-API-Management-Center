@@ -12,6 +12,7 @@ import {
   REQUEST_TIMEOUT_MS,
   VERSION_HEADER_KEYS,
 } from '@/utils/constants';
+import { isRecord } from '@/utils/helpers';
 import { computeApiUrl } from '@/utils/connection';
 import { parseApiErrorResponse } from './apiError';
 import { HttpError, httpRequest, type HttpRequestConfig, type HttpResponse } from './http';
@@ -24,12 +25,14 @@ class ApiClient {
   private timeout: number = REQUEST_TIMEOUT_MS;
   private connectionRevision = 0;
 
+  constructor(private readonly emitEvents: () => boolean = () => true) {}
+
   /**
    * 设置 API 配置
    */
-  setConfig(config: ApiClientConfig): void {
+  setConfig(config: ApiClientConfig, { newSession = false } = {}): void {
     const apiBase = computeApiUrl(config.apiBase);
-    if (apiBase !== this.apiBase || config.managementKey !== this.managementKey) {
+    if (newSession || apiBase !== this.apiBase || config.managementKey !== this.managementKey) {
       this.connectionRevision += 1;
     }
     this.apiBase = apiBase;
@@ -40,6 +43,21 @@ class ApiClient {
   /** Guards read/modify/write operations across connection changes, including ABA switches. */
   getConnectionRevision(): number {
     return this.connectionRevision;
+  }
+
+  /** Pin credentials and suppress response side effects after the owning connection changes. */
+  captureConnection(isCurrent: () => boolean = () => true): ApiClient {
+    const revision = this.connectionRevision;
+    const client = new ApiClient(() => this.connectionRevision === revision && isCurrent());
+    client.apiBase = this.apiBase;
+    client.managementKey = this.managementKey;
+    client.timeout = this.timeout;
+    return client;
+  }
+
+  /** A response may publish events only while the connection that sent the request is current. */
+  private canEmit(revision: number): boolean {
+    return revision === this.connectionRevision && this.emitEvents();
   }
 
   private buildUrl(url: string): string {
@@ -95,7 +113,7 @@ class ApiClient {
   /**
    * 错误处理
    */
-  private handleError(error: unknown): ApiError {
+  private handleError(error: unknown, url: string, revision: number): ApiError {
     if (error instanceof HttpError) {
       const parsedError = parseApiErrorResponse(error.data, error.message);
       const apiError = new Error(parsedError.message) as ApiError;
@@ -107,8 +125,14 @@ class ApiClient {
       apiError.data = error.data;
       apiError.retryAfterMs = error.retryAfterMs;
 
-      // 401 未授权 - 触发登出事件
-      if (error.status === 401) {
+      // A targeted inference check forwards upstream HTTP status. Its verification receipt
+      // is not a management-key rejection; a plain management 401 still ends the session.
+      const inferenceRefusal =
+        url === '/credentials/verify' &&
+        isRecord(error.data) &&
+        error.data.status === 'error' &&
+        error.data.verified === false;
+      if (error.status === 401 && !inferenceRefusal && this.canEmit(revision)) {
         window.dispatchEvent(new Event('unauthorized'));
       }
 
@@ -131,6 +155,7 @@ class ApiClient {
     url: string,
     config: HttpRequestConfig = {}
   ): Promise<HttpResponse<T>> {
+    const revision = this.connectionRevision;
     const headers = { ...config.headers };
     if (this.managementKey) {
       headers.Authorization = `Bearer ${this.managementKey}`;
@@ -144,9 +169,9 @@ class ApiClient {
         timeout: config.timeout ?? this.timeout,
       });
     } catch (error) {
-      throw this.handleError(error);
+      throw this.handleError(error, url, revision);
     }
-    this.dispatchServerEvents(response.headers);
+    if (this.canEmit(revision)) this.dispatchServerEvents(response.headers);
     return response;
   }
 

@@ -60,7 +60,7 @@ export function StackedChart({ data, metric, onMetricChange, colorSlots, onExpor
   const y = (value: number) => MARGIN.top + plotHeight - (Math.min(value, ceiling) / ceiling) * plotHeight;
 
   const nameOf = (id: string, label: string) =>
-    id === 'other' ? t('usage_stats.series_other') : keyDisplayName(id, label);
+    id === 'other' ? t('usage_stats.series_rest') : keyDisplayName(id, label);
   const byId = new Map(data.series.map((series) => [series.id, series]));
   const metricName = t(`usage_stats.metric_${shownMetric}`);
   const format = (value: number) => formatMetricValue(shownMetric, value, locale);

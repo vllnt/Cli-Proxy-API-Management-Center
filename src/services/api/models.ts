@@ -2,8 +2,10 @@
  * 可用模型获取
  */
 
+import { apiClient } from './client';
 import { normalizeModelList } from '@/utils/models';
 import { normalizeApiBase } from '@/utils/connection';
+import { REQUEST_TIMEOUT_MS } from '@/utils/constants';
 import { apiCallApi, getApiCallErrorMessage } from './apiCall';
 import { httpRequest } from './http';
 import { isRecord } from '@/utils/helpers';
@@ -24,7 +26,13 @@ const buildRequestSignature = (
     .sort(([a], [b]) => a.toLowerCase().localeCompare(b.toLowerCase()))
     .map(([key, value]) => `${key}:${value}`)
     .join('|');
-  return JSON.stringify([url, headerSignature, authIndex ?? '', proxyUrl ?? '']);
+  return JSON.stringify([
+    apiClient.getConnectionRevision(),
+    url,
+    headerSignature,
+    authIndex,
+    proxyUrl,
+  ]);
 };
 
 const buildModelsEndpoint = (baseUrl: string): string => {
@@ -83,6 +91,13 @@ const resolveBearerTokenFromAuthorization = (headers: Record<string, string>): s
 };
 
 export const modelsApi = {
+  /** Refresh the global backend catalogs, not auth-file credentials. */
+  async refreshCatalog(isCurrent?: () => boolean): Promise<{ changedProviders: string[] }> {
+    const client = isCurrent ? apiClient.captureConnection(isCurrent) : apiClient;
+    const response = await client.post<{ changed_providers: string[] | null }>('/models/refresh');
+    return { changedProviders: response.changed_providers ?? [] };
+  },
+
   /**
    * Fetch available models from /v1/models endpoint (for system info page)
    */
@@ -97,8 +112,14 @@ export const modelsApi = {
       resolvedHeaders.Authorization = `Bearer ${apiKey}`;
     }
 
-    const { data } = await httpRequest('GET', endpoint, { headers: resolvedHeaders });
+    const { data } = await httpRequest('GET', endpoint, {
+      headers: resolvedHeaders,
+      timeout: REQUEST_TIMEOUT_MS,
+    });
     const payload = isRecord(data) ? (data.data ?? data.models ?? data) : data;
+    if (!Array.isArray(payload)) {
+      throw new TypeError('Expected a model list from /v1/models');
+    }
     return normalizeModelList(payload, { dedupe: true });
   },
 
@@ -278,6 +299,7 @@ export const modelsApi = {
       trimmedAuthIndex,
       proxyUrl?.trim() || undefined
     );
+    const revision = apiClient.getConnectionRevision();
     const existing = GEMINI_MODELS_IN_FLIGHT.get(signature);
     if (existing) return existing;
 
@@ -299,6 +321,9 @@ export const modelsApi = {
           url: url.toString(),
           header: Object.keys(resolvedHeaders).length ? resolvedHeaders : undefined,
         });
+        if (revision !== apiClient.getConnectionRevision()) {
+          throw new DOMException('The management connection changed.', 'AbortError');
+        }
 
         if (result.statusCode < 200 || result.statusCode >= 300) {
           throw new Error(getApiCallErrorMessage(result));
@@ -314,6 +339,9 @@ export const modelsApi = {
           const resolved = { ...model, name };
           if (resolved.alias && resolved.alias.trim() === name) {
             resolved.alias = undefined;
+          }
+          if (resolved.displayName?.trim() === name) {
+            resolved.displayName = undefined;
           }
           collected.push(resolved);
         });
