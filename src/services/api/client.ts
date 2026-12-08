@@ -95,7 +95,7 @@ class ApiClient {
   /**
    * 错误处理
    */
-  private handleError(error: unknown): ApiError {
+  private handleError(error: unknown, revision: number): ApiError {
     if (error instanceof HttpError) {
       const parsedError = parseApiErrorResponse(error.data, error.message);
       const apiError = new Error(parsedError.message) as ApiError;
@@ -107,8 +107,9 @@ class ApiClient {
       apiError.data = error.data;
       apiError.retryAfterMs = error.retryAfterMs;
 
-      // 401 未授权 - 触发登出事件
-      if (error.status === 401) {
+      // 401 未授权 - 触发登出事件。A late answer to a request sent on a replaced connection
+      // says nothing about the current one, so it must not log it out.
+      if (error.status === 401 && revision === this.connectionRevision) {
         window.dispatchEvent(new Event('unauthorized'));
       }
 
@@ -136,6 +137,7 @@ class ApiClient {
       headers.Authorization = `Bearer ${this.managementKey}`;
     }
 
+    const revision = this.connectionRevision;
     let response: HttpResponse<T>;
     try {
       response = await httpRequest<T>(method, this.buildUrl(url), {
@@ -144,7 +146,7 @@ class ApiClient {
         timeout: config.timeout ?? this.timeout,
       });
     } catch (error) {
-      throw this.handleError(error);
+      throw this.handleError(error, revision);
     }
     this.dispatchServerEvents(response.headers);
     return response;

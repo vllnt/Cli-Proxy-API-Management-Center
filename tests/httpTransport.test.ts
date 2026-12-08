@@ -42,7 +42,9 @@ describe('fetch transport request building', () => {
 
     expect(calls[0][1].body).toBe('{"name":"x"}');
     expect(new Headers(calls[0][1].headers).get('Content-Type')).toBe('application/json');
-    expect(new Headers(calls[0][1].headers).get('Accept')).toBe('application/json, text/plain, */*');
+    expect(new Headers(calls[0][1].headers).get('Accept')).toBe(
+      'application/json, text/plain, */*'
+    );
     expect(calls[1][1].body).toBe('false');
     expect(calls[2][1].body).toBe('null');
     expect(calls[3][1].body).toBeUndefined();
@@ -98,11 +100,12 @@ describe('fetch transport request building', () => {
 
 describe('fetch transport responses', () => {
   test('parses JSON, falls back to text and keeps empty bodies empty', async () => {
-    mockFetch(async (url) =>
-      new Response(
-        { '/json': '{"ok":true}', '/text': '<html>nope</html>', '/empty': '' }[url] ?? '',
-        { status: url === '/empty' ? 204 : 200 }
-      )
+    mockFetch(
+      async (url) =>
+        new Response(
+          { '/json': '{"ok":true}', '/text': '<html>nope</html>', '/empty': '' }[url] ?? '',
+          { status: url === '/empty' ? 204 : 200 }
+        )
     );
 
     expect((await httpRequest('GET', '/json')).data).toEqual({ ok: true });
@@ -171,9 +174,9 @@ describe('fetch transport failures', () => {
     controller.abort();
     await expect(pending).rejects.toMatchObject({ message: 'canceled', code: 'ERR_CANCELED' });
 
-    await expect(
-      httpRequest('GET', '/x', { signal: AbortSignal.abort() })
-    ).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+    await expect(httpRequest('GET', '/x', { signal: AbortSignal.abort() })).rejects.toMatchObject({
+      code: 'ERR_CANCELED',
+    });
   });
 
   test('combines caller and timeout signals without AbortSignal.any', async () => {
@@ -235,6 +238,33 @@ describe('management client over fetch', () => {
       data: { error: 'unauthorized', message: 'Key rejected' },
       details: { error: 'unauthorized', message: 'Key rejected' },
     });
+    expect(events).toEqual(['unauthorized']);
+  });
+
+  test('a 401 that arrives after the connection was replaced does not log out the replacement', async () => {
+    const events = captureEvents();
+    const answer = Promise.withResolvers<Response>();
+    mockFetch(() => answer.promise);
+    apiClient.setConfig({ apiBase: 'https://a.invalid/v8/management', managementKey: 'a' });
+    const stale = apiClient.post('/routing/quota/reconcile', {}).catch((err: ApiError) => err);
+    apiClient.setConfig({ apiBase: 'https://b.invalid/v8/management', managementKey: 'b' });
+    answer.resolve(new Response('{"error":"unauthorized"}', { status: 401 }));
+
+    // The caller still sees the failure; only the logout is withheld.
+    expect(await stale).toMatchObject({ name: 'ApiError', status: 401 });
+    expect(events).toEqual([]);
+  });
+
+  test('a 401 still logs out when the connection was only re-applied unchanged', async () => {
+    const events = captureEvents();
+    const answer = Promise.withResolvers<Response>();
+    mockFetch(() => answer.promise);
+    apiClient.setConfig({ apiBase: 'https://a.invalid/v8/management', managementKey: 'a' });
+    const pending = apiClient.get('/config').catch((err: ApiError) => err);
+    apiClient.setConfig({ apiBase: 'https://a.invalid/v8/management', managementKey: 'a' });
+    answer.resolve(new Response('{"error":"unauthorized"}', { status: 401 }));
+
+    await pending;
     expect(events).toEqual(['unauthorized']);
   });
 
